@@ -1,5 +1,4 @@
 global {
-	# usage-count yes;
 	# minor-count dialog-refresh disable-ip-verification
 	# cmd-timeout-short 5; cmd-timeout-medium 121; cmd-timeout-long 600;
 	# hostname "hostname";

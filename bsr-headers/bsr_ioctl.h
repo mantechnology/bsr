@@ -11,7 +11,7 @@
 #include "linux/bsr_linux_ioctl.h"
 #endif
 
-// BSR-764 add I/O performance degradation simulation
+// add I/O performance degradation simulation
 #define SIMUL_PERF_DEGR_FLAG0		0 // disable
 #define SIMUL_PERF_DEGR_FLAG1		1 // enable
 
@@ -35,29 +35,25 @@ typedef struct _HANDLER_INFO {
 	bool				use;
 } HANDLER_INFO, *PHANDLER_INFO;
 
-// BSR-1060
 typedef struct _HANDLER_TIMEOUT_INFO {
 	int				timeout;
 } HANDLER_TIMEOUT_INFO, *PHANDLER_TIMEOUT_INFO;
 
-// BSR-1048
 typedef struct _WRITE_KERNEL_LOG {
 	int level;
 	int length;
 	char message[MAX_BSRLOG_BUF];
 } WRITE_KERNEL_LOG, *PWRITE_KERNEL_LOG;
 
-// BSR-1072
 typedef struct _KERNEL_PANIC_INFO {
 	int enable;
 	int occurrence_time;
-	// BSR-1072 as soon as force is set, it causes a system panic. 
+	// as soon as force is set, it causes a system panic.
 	int force;
-	// BSR-1073 saves a string for confirmation in the event of an arbitrary panic.
+	// saves a string for confirmation in the event of an arbitrary panic.
 	char cert[MAX_PANIC_CERT_BUF];
 } KERNEL_PANIC_INFO, *PKERNEL_PANIC_INFO;
 
-// BSR-1039
 #define HOLD_STATE_TYPE_UNKNOWN		0
 #define HOLD_STATE_TYPE_CONNECT		1
 #define HOLD_STATE_TYPE_REPL		2
@@ -68,21 +64,20 @@ typedef struct _HOLD_STATE {
 	int state;
 } HOLD_STATE, *PHOLD_STATE;
 
-enum bsrmon_type
+enum bsr_stats_type
 {
-	BSRMON_IO_STAT,
-	BSRMON_IO_COMPLETE,
-	BSRMON_IO_PENDING,  // BSR-1054
-	BSRMON_AL_STAT,
-	BSRMON_PEER_REQUEST,
-	BSRMON_REQUEST,
-	BSRMON_RESYNC_RATIO,
-	BSRMON_NETWORK_SPEED,
-	BSRMON_SEND_BUF,
-	BSRMON_MEMORY,
-	BSRMON_ALL_STAT,
+	BSR_STATS_IO_STAT,
+	BSR_STATS_IO_COMPLETE,
+	BSR_STATS_IO_PENDING,
+	BSR_STATS_AL_STAT,
+	BSR_STATS_PEER_REQUEST,
+	BSR_STATS_REQUEST,
+	BSR_STATS_RESYNC_RATIO,
+	BSR_STATS_NETWORK_SPEED,
+	BSR_STATS_SEND_BUF,
+	BSR_STATS_MEMORY,
+	BSR_STATS_ALL_STAT,
 };
 
-// BSR-1138
-#define DEFAULT_BSRMON_TYPES ((1 << BSRMON_ALL_STAT) - 1)
+#define BSR_DEFAULT_STATS_MASK ((1 << BSR_STATS_ALL_STAT) - 1)
 #endif

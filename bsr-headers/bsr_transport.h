@@ -24,7 +24,6 @@
 #define CALLER_BUFFER  MSG_DONTROUTE
 #define GROW_BUFFER    MSG_PROBE
 
-// BSR-12
 #define _SEND_BUF
 
 #ifdef _SEND_BUF		// Use Send Buffering
@@ -105,7 +104,7 @@ enum bsr_tr_hints {
 enum { /* bits in the flags word */
 	NET_CONGESTED,		/* The data socket is congested */
 	RESOLVE_CONFLICTS,	/* Set on one node, cleared on the peer! */
-	// DW-1204 flag to flush send buffer when disconnecting.
+	// flag to flush send buffer when disconnecting.
 	DISCONNECT_FLUSH,
 };
 
@@ -131,7 +130,6 @@ struct bsr_path {
 	int my_addr_len;
 	int peer_addr_len;
 	bool established; /* updated by the transport */
-	// BSR-1387
 	int disable_ip_verify;
 	
 	struct list_head list; /* paths of a connection */
@@ -151,12 +149,11 @@ struct bsr_transport {
 	const char *log_prefix;		/* resource name */
 	struct net_conf *net_conf;	/* content protected by rcu */
 
-	// BSR-683
 	atomic_t64 sum_sent;
 	atomic_t64 sum_recv;
 	ULONG_PTR sum_start_time;
 	/* These members are intended to be updated by the transport: */
-	// BSR-977 sets the ko_count based on the stream.
+	// sets the ko_count based on the stream.
 	unsigned int ko_count[2];
 	ULONG_PTR flags;
 };
@@ -238,7 +235,6 @@ struct bsr_transport_ops {
 	long (*get_rcvtimeo)(struct bsr_transport *, enum bsr_stream);
 	int (*send_page)(struct bsr_transport *, enum bsr_stream, struct page *,
 					int offset, size_t size,
-					// BSR-1116
 					int type, unsigned msg_flags);
 	int (*send_zc_bio)(struct bsr_transport *, struct bio *bio);
 	bool (*stream_ok)(struct bsr_transport *, enum bsr_stream);
@@ -289,7 +285,6 @@ extern void bsr_unregister_transport_class(struct bsr_transport_class *transport
 extern struct bsr_transport_class *bsr_get_transport_class(const char *transport_name);
 extern void bsr_put_transport_class(struct bsr_transport_class *);
 extern void bsr_print_transports_loaded(struct seq_file *seq);
-// DW-1498
 extern bool addr_and_port_equal(const SOCKADDR_STORAGE_EX *addr1, const SOCKADDR_STORAGE_EX *addr2);
 extern int bsr_get_listener(struct bsr_transport *transport, struct bsr_path *path,
 	int(*create_fn)(struct bsr_transport *, const struct sockaddr *, struct bsr_listener **, bool));
@@ -320,7 +315,7 @@ static inline void bsr_alloc_page_chain(struct bsr_transport *t,
 static inline void bsr_free_page_chain(struct bsr_transport *transport, struct bsr_page_chain_head *chain, int is_net)
 {
 #ifdef _WIN
-	// DW-1239 decrease nr_pages before bsr_free_pages().
+	// decrease nr_pages before bsr_free_pages().
 	int page_count = atomic_xchg((atomic_t *)&chain->nr_pages, 0);
 	bsr_free_pages(transport, page_count, is_net);
 #else // _LIN

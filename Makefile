@@ -35,13 +35,13 @@ KVER := $(shell make -s -C $(KDIR) kernelrelease)
 endif
 KDIR ?= /lib/modules/$(KVER)/build
 
-# BSR-1642 Helper to check if KDIR was provided by user (not from Makefile default)
+# Helper to check if KDIR was provided by user (not from Makefile default)
 empty :=
 space := $(empty) $(empty)
 KDIR_ORIGIN := $(subst $(space),_,$(origin KDIR))
 KDIR_FROM_USER := $(filter command_line environment environment_override,$(KDIR_ORIGIN))
 
-# BSR-1642 On SUSE, kmp macros derive kernelrelease from /usr/src/linux-obj/%_target_cpu/default.
+# On SUSE, kmp macros derive kernelrelease from /usr/src/linux-obj/%_target_cpu/default.
 # If user supplied KDIR, temporarily point that symlink to KDIR during rpmbuild.
 RPMBUILD_KDIR_WRAPPER = \
 	kobj_link=/usr/src/linux-obj/$$(rpm -E '%_target_cpu')/default; \
@@ -82,7 +82,6 @@ REL_VERSION := $(REL_VERSION)-$(GITHEAD)
 endif
 
 DIST_VERSION := $(REL_VERSION)
-# BSR-1079
 # ifeq ($(subst -,_,$(DIST_VERSION)),$(DIST_VERSION))
 #     DIST_VERSION := $(DIST_VERSION)-1
 # endif
@@ -179,7 +178,7 @@ bsr/.bsr_git_revision:
 	echo GIT-hash: $${git_head:0:7} > $@
 else
 bsr/.bsr_git_revision:
-	@echo >&2 "Need a git checkout to regenerate $@"; test -s $@
+	@test -s $@ || echo "source archive" > $@
 endif
 
 # update of .filelist is forced:
@@ -241,7 +240,7 @@ ifdef RPMBUILD
 .PHONY: kmp-rpm
 kmp-rpm: bsr/.bsr_git_revision .filelist tgz bsr-kernel.spec
 	cp bsr-$(FDIST_VERSION).tar.gz `rpm -E "%_sourcedir"`
-	# BSR-1089 add $$PWD when building RPM
+	# add $$PWD when building RPM
 	$(RPMBUILD_KDIR_WRAPPER) --define "_sourcedir $$PWD" -bb \
 	    $(if $(filter file,$(origin KVER)), --define "kernel_version $(KVER)") \
 	    $(if $(KDIR_FROM_USER), --define "kdir $(KDIR)") \

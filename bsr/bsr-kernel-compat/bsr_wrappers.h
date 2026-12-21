@@ -26,12 +26,20 @@
 #include <linux/netlink.h>
 #include <linux/idr.h>
 #include <linux/fs.h>
+#include <linux/namei.h>
 #include <linux/bio.h>
 #include <linux/slab.h>
 #include <linux/completion.h>
 #include <linux/proc_fs.h>
 #include <linux/blkdev.h>
 #include <linux/vmalloc.h>
+#include <linux/timer.h>
+#ifdef COMPAT_HAVE_TIMER_DELETE
+#define del_timer(timer) timer_delete(timer)
+#endif
+#ifdef COMPAT_HAVE_TIMER_DELETE_SYNC
+#define del_timer_sync(timer) timer_delete_sync(timer)
+#endif
 #ifdef COMPAT_HAVE_PART_STAT_READ_ACCUM
 #include <linux/part_stat.h>
 #endif
@@ -107,7 +115,7 @@
 #define bsr_kfree	kfree
 #else  // _LIN
 
-// BSR-875 collecting memory usage of BSR module
+// collecting memory usage of BSR module
 struct bsr_mem_usage {
 	atomic_t64 kmalloc; // bytes
 	atomic_t64 vmalloc; // bytes
@@ -167,14 +175,13 @@ static inline void bsr_kfree(const void *objp)
 #endif
 
 
-// BSR-245 define timer_list data type for cross-platform
+// define timer_list data type for cross-platform
 #ifdef _WIN
 #define TIMER_DATA_TYPE PVOID
 #else // _LIN
 #define TIMER_DATA_TYPE unsigned long
 #endif
 
-// BSR-577 TODO remove
 /* {{{ pr_* macros */
 /* some very old kernels don't have them, or at least not all of them */
 #ifndef pr_emerg
@@ -315,7 +322,7 @@ static inline sector_t bdev_logical_block_size(struct block_device *bdev)
 	return queue_logical_block_size(bdev_get_queue(bdev));
 }
 
-// DW-1406 max_hw_sectors must be 64bit variable since it can be bigger than 4gb.
+// max_hw_sectors must be 64bit variable since it can be bigger than 4gb.
 static inline unsigned long long queue_max_hw_sectors(struct request_queue *q)
 {
 	return q->max_hw_sectors;
@@ -341,6 +348,25 @@ static inline unsigned int queue_discard_zeroes_data(struct request_queue *q)
 #endif
 
 #ifdef _LIN
+static inline int bsr_sock_bind(struct socket *sock, struct sockaddr *addr, int addrlen)
+{
+#ifdef COMPAT_SOCK_OPS_BIND_HAS_SOCKADDR_UNSIZED
+	return sock->ops->bind(sock, (struct sockaddr_unsized *)addr, addrlen);
+#else
+	return sock->ops->bind(sock, addr, addrlen);
+#endif
+}
+
+static inline int bsr_sock_connect(struct socket *sock, struct sockaddr *addr,
+		int addrlen, int flags)
+{
+#ifdef COMPAT_SOCK_OPS_CONNECT_HAS_SOCKADDR_UNSIZED
+	return sock->ops->connect(sock, (struct sockaddr_unsized *)addr, addrlen, flags);
+#else
+	return sock->ops->connect(sock, addr, addrlen, flags);
+#endif
+}
+
 static inline int bsr_always_getpeername(struct socket *sock, struct sockaddr *uaddr)
 {
 #ifdef COMPAT_SOCK_OPS_RETURNS_ADDR_LEN
@@ -410,7 +436,7 @@ static inline int bdev_discard_alignment(struct block_device *bdev)
 #endif
 #endif
 
-// BSR-1095 5.18 and later kernel support
+// 5.18 and later kernel support
 #ifndef __bitwise__
 #define __bitwise__
 #endif
@@ -420,9 +446,7 @@ typedef unsigned __bitwise__ fmode_t;
 #endif
 
 #ifndef COMPAT_HAVE_BLKDEV_GET_BY_PATH
-// BSR-1376
 #ifndef COMPAT_HAVE_BLKDEV_GET_BY_PATH_4_PARAMS
-// BSR-1452
 #ifndef COMPAT_HAVE_BLKDEV_FILE
 #ifndef COMPAT_HAVE_BLKDEV_HANDLE
 /* see kernel 2.6.37,
@@ -470,7 +494,7 @@ static inline int bsr_blkdev_put(struct block_device *bdev, fmode_t mode)
 {
 #ifdef _WIN
 	UNREFERENCED_PARAMETER(mode);	
-	// DW-1109 put ref count and delete bdev if ref gets 0
+	// put ref count and delete bdev if ref gets 0
 	struct block_device *b = bdev->bd_parent?bdev->bd_parent:bdev;
 	kref_put(&b->kref, delete_bsr_block_device);
 #else // _LIN
@@ -487,14 +511,11 @@ static inline int bsr_blkdev_put(struct block_device *bdev, fmode_t mode)
 }
 #define blkdev_put(b, m)	bsr_blkdev_put(b, m)
 #else
-// BSR-1376
 #ifndef FMODE_EXCL
 #define FMODE_EXCL 0
 #endif
 #endif
-// BSR-1452
 #else
-// BSR-1376
 #ifndef FMODE_EXCL
 #define FMODE_EXCL 0
 #endif
@@ -1037,10 +1058,11 @@ static inline void blk_queue_max_hw_sectors(struct request_queue *q, unsigned in
 #ifdef _WIN
 	q->max_hw_sectors = max;
 #else // _LIN
-// BSR-1521
 #ifdef COMPAT_HAVE_BLK_QUEUE_HELPER
 	blk_queue_max_sectors(q, max);
 #else 
+	/* Preserve the hardware cap when sysfs revalidates queue limits. */
+	q->limits.max_hw_sectors = max;
 	q->limits.max_sectors = max;
 #endif
 #endif
@@ -1062,7 +1084,6 @@ static inline void blk_queue_max_segments(struct request_queue *q, unsigned shor
 	UNREFERENCED_PARAMETER(max_segments);
 
 #ifdef _LIN
-// BSR-1521
 #ifdef COMPAT_HAVE_BLK_QUEUE_HELPER
 	blk_queue_max_phys_segments(q, max_segments);
 	blk_queue_max_hw_segments(q, max_segments);
@@ -1085,7 +1106,6 @@ enum {
 #endif
 
 /* How do we tell the block layer to pass down flush/fua? */
-// BSR-1521
 #if !defined(COMPAT_HAVE_BLK_QUEUE_WRITE_CACHE) && !defined(COMPAT_HAVE_BLK_QUEUE_WRITE_CACHE_1_PARAMS)
 static inline void blk_queue_write_cache(struct request_queue *q, bool enabled, bool fua)
 {
@@ -1969,7 +1989,6 @@ static inline int __must_check kref_get_unless_zero(struct kref *kref)
 #else
 static __inline int kref_get_unless_zero(struct kref *kref)
 {
-	// BSR-37
 	if (atomic_read(&kref->refcount)) {
 		atomic_add(1, &kref->refcount);
 		return 1;
@@ -2028,7 +2047,6 @@ static int random32()
 #endif
 static inline u32 prandom_u32(void)
 {
-// BSR-1360
 #ifdef COMPAT_HAVE_GET_RANDOM_U32
 	return get_random_u32();
 #else
@@ -2106,7 +2124,6 @@ extern int blkdev_issue_zeroout(struct block_device *bdev, sector_t sector,
 #endif
 #endif
 
-// BSR-1521
 #if 0
 #ifndef COMPAT_HAVE_GENL_LOCK
 static inline void genl_lock(void)  { }
@@ -2281,6 +2298,11 @@ static inline void generic_end_io_acct(struct request_queue *q, int rw, struct h
 #endif /* COMPAT_HAVE_GENERIC_START_IO_ACCT */
 #endif /* !COMPAT_HAVE_BIO_START_IO_ACCT */
 
+#ifdef _LIN
+struct sock;
+void bsr_sk_net_refcnt_upgrade(struct sock *sk);
+#endif
+
 #ifndef COMPAT_SOCK_CREATE_KERN_HAS_FIVE_PARAMETERS
 #define sock_create_kern(N,F,T,P,S) sock_create_kern(F,T,P,S)
 #endif
@@ -2308,14 +2330,13 @@ static inline int simple_positive(struct dentry *dentry)
 
 
 #ifdef _LIN
-// BSR-453
 static inline void *bsr_kvmalloc(size_t size, gfp_t flags)
 {
 	void *ret;
 
 	ret = kmalloc(size, flags | __GFP_NOWARN);
 	if (!ret) {
-		// BSR-818 check interrupt context
+		// check interrupt context
 		if (in_interrupt())
 			return NULL;
 		ret = __vmalloc_wapper(size, flags, PAGE_KERNEL);
@@ -2572,12 +2593,23 @@ static inline ssize_t bsr_write(struct file *file, void *buf, size_t count, loff
 #endif
 }
 
-// BSR-597
+/* The caller holds the parent inode lock, as for lookup_one_len(). */
+static inline struct dentry *bsr_lookup_one_len(const char *name,
+		struct dentry *base, int len)
+{
+#ifdef COMPAT_HAVE_LOOKUP_ONE_QSTR
+	struct qstr qname = QSTR_INIT(name, len);
+
+	return lookup_one(&nop_mnt_idmap, &qname, base);
+#else
+	return lookup_one_len(name, base, len);
+#endif
+}
+
 static inline int bsr_unlink(struct inode *dir, struct dentry *dentry)
 {
 #if defined(COMPAT_VFS_UNLINK_HAS_NS_PARAMS)
 		return vfs_unlink(&init_user_ns, dir, dentry, NULL);
-// BSR-1360
 #elif defined(COMPAT_VFS_UNLINK_HAS_IDMAP_PARAMS)
 		return vfs_unlink(&nop_mnt_idmap, dir, dentry, NULL);
 #elif defined(COMPAT_VFS_UNLINK_HAS_2_PARAMS)
@@ -2587,30 +2619,39 @@ static inline int bsr_unlink(struct inode *dir, struct dentry *dentry)
 #endif
 }
 
-//BSR-597
 static inline int bsr_rename(struct inode *old_dir, struct dentry *old_dentry,
 	       struct inode *new_dir, struct dentry *new_dentry, struct vfsmount *old_mnt, struct vfsmount *new_mnt)
 {
 #if defined(COMPAT_HAVE_STRUCT_RENAMEDATA)
+#ifndef COMPAT_HAVE_STRUCT_DELEGATED_INODE
 	struct inode *delegated_inode = NULL;
+#endif
 
 	struct renamedata rd = {
-			.old_dir	= old_dir,
-			.old_dentry	= old_dentry,
-			// BSR-1360
-#ifdef COMPAT_HAVE_STRUCT_RENAMEDATA_USED_MNT_PARAMS
-			.old_mnt_userns  = mnt_user_ns(old_mnt),
+#ifdef COMPAT_HAVE_STRUCT_RENAMEDATA_PARENT
+			.old_parent	= old_dentry->d_parent,
+			.new_parent	= new_dentry->d_parent,
 #else
-			.old_mnt_idmap = old_mnt->mnt_idmap,
-#endif
+			.old_dir	= old_dir,
 			.new_dir	= new_dir,
+#endif
+			.old_dentry	= old_dentry,
 			.new_dentry	= new_dentry,
-#ifdef COMPAT_HAVE_STRUCT_RENAMEDATA_USED_MNT_PARAMS
+#ifdef COMPAT_HAVE_STRUCT_RENAMEDATA_MNT_IDMAP
+			.mnt_idmap = mnt_idmap(old_mnt),
+#elif defined(COMPAT_HAVE_STRUCT_RENAMEDATA_USED_MNT_PARAMS)
+			.old_mnt_userns  = mnt_user_ns(old_mnt),
 			.new_mnt_userns  = mnt_user_ns(new_mnt),
 #else
+			.old_mnt_idmap = old_mnt->mnt_idmap,
 			.new_mnt_idmap = new_mnt->mnt_idmap,
 #endif
+#ifdef COMPAT_HAVE_STRUCT_DELEGATED_INODE
+			/* The caller does not retry delegated operations. */
+			.delegated_inode = NULL,
+#else
 			.delegated_inode = &delegated_inode,
+#endif
 	};
 	return vfs_rename(&rd);
 #elif defined(COMPAT_VFS_RENAME_HAS_4_PARAMS)

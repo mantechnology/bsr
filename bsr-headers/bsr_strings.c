@@ -30,12 +30,12 @@
 #include "bsr_strings.h"
 #include "bsr_protocol.h"
 
-// BSR-892 the output string for the connection error is lowercase with a space of -.
+// the output string for the connection error is lowercase with a space of -.
 static const char * const __conn_error_names[] = {
 	[C_NO_ERROR] = "no-error",
 	[C_SPLIT_BRAIN] = "split-brain",
-	[C_SYNC_TARGET_PRIMARY] = "sync-target-primary", // BSR-1140
-	[C_DISCARD_MY_DATA] = "Incorrect-discard-my-data", // BSR-1155
+	[C_SYNC_TARGET_PRIMARY] = "sync-target-primary",
+	[C_DISCARD_MY_DATA] = "Incorrect-discard-my-data",
 };
 
 struct state_names bsr_conn_error_names = {
@@ -139,13 +139,10 @@ static const char * const __error_messages[] = {
 	[-SS_WEAKLY_CONNECTED] = "Primary nodes must be strongly connected among each other",
 	[-SS_NO_QUORUM] = "No quorum",
 	[-SS_TARGET_DISK_TOO_SMALL] = "Target disk is smaller than source.",
-	// DW-839
 	[-SS_CONNECTED_DISKLESS] = "Refusing to be Diskless while Connected",
 	[-SS_LOWER_THAN_OUTDATED_PEER] = "Peer disk state is lower than outdated",
 	[-SS_BARRIER_ACK_PENDING_TIMEOUT] = "Failed to set secondary role due to barrier ack pending timeout(10s). Retry to demote first(bsradm secondary r0). if demote timeout continues, disconnect and demote forcibly.",
-	// BSR-988
 	[-SS_RESYNC_REPLY_DATA_PENDING_TIMEOUT] = "Failed to set secondary role due to resync reply data pending timeout(10s). Retry to demote first(bsradm secondary r0). if demote timeout continues, disconnect and demote forcibly.",
-	// BSR-1393
 	[-SS_TARGET_ONLY] = "Failed because target-only is set.",
 };
 
@@ -252,7 +249,6 @@ const char *bsr_role_str(enum bsr_role s)
 	       "?" : bsr_role_state_names.names[s];
 }
 
-// BSR-892
 const char *bsr_conn_err_str(enum bsr_conn_error e)
 {
 	return (e < 0 || (unsigned int)e >= bsr_conn_error_names.size ||
@@ -289,7 +285,6 @@ const char *bsr_packet_name(enum bsr_packet cmd)
 }
 
 
-//DW-1755
 const char *bsr_disk_type_name(unsigned char type) {
 	switch (type) {
 	case VOLUME_TYPE_REPL:
@@ -310,7 +305,6 @@ const char *bsr_io_type_name(unsigned char type) {
 	return "unknown";
 }
 
-// BSR-859
 const char *bsr_host_type_name(char *node_name) {
 	if (!node_name || !strcmp(node_name, ""))
 		return "unknown";

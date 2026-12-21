@@ -1,13 +1,12 @@
 # Conditionals
 %bcond_with modsign
 
-# BSR-659 disable debug pakage build
+# disable debug pakage build
 %define debug_package %{nil}
 %define __strip /bin/true
-# BSR-1089 use it temporarily. the cause must be determined and removed.
 %define _unpackaged_files_terminate_build 0
 
-# BSR-1642 only SUSE builds should honor an explicit kdir override.
+# only SUSE builds should honor an explicit kdir override.
 %if %{defined suse_kernel_module_package}
 %define bsr_resolve_ksrc() \
     ksrc="%{kernel_source $flavor}" ; \
@@ -30,7 +29,7 @@
 
 Name: bsr-kernel
 Summary: Kernel driver for BSR
-Version: 1.7.13.2
+Version: 1.7.16.0
 # do not modify Release field
 Release: 1%{?dist}
 
@@ -43,7 +42,7 @@ License: GPLv2+
 Group: System Environment/Kernel
 # URL: 
 BuildRoot: %(mktemp -ud %{_tmppath}/%{name}-%{version}-XXXXXX)
-# BSR-1089 support for suse
+# support for suse
 %if ! %{defined suse_version}
 BuildRequires: redhat-rpm-config
 %endif
@@ -59,12 +58,12 @@ installed kernel.
 %prep
 %setup -q -n bsr-%{tarball_version}
 
-# BSR-1089 support for suse
+# support for suse
 %if %{defined suse_kernel_module_package}
 # Support also sles10, where kernel_module_package was not yet defined.
 # In sles11, suse_k_m_p became a wrapper around k_m_p.
 
-# BSR-1089 support for suse
+# support for suse
 %if 0%{?suse_version} < 1110
 # We need to exclude some flavours on sles10 etc,
 # or we hit an rpm internal buffer limit.
@@ -82,12 +81,19 @@ installed kernel.
 # For convenience, we want both 6.0 and 6.1 in the same repository,
 # and have yum/rpm figure out via dependencies, which kmod version should be installed.
 # This is a dirty hack, non generic, and should probably be enclosed in some "if-on-rhel6".
-# BSR-861 modified to use the appropriate preamble according to uek
+# modified to use the appropriate preamble according to uek
 %define _this_uek_kmp_version %(echo %kernel_version | grep -o 'uek.*' || echo '')
 %define _this_kmp_version %{version}_%(echo %kernel_version | sed -r 'y/-/_/; s/\.el.\.(x86_64|i.86)$//;')
 %define _this_amzn_kmp_version %(echo %kernel_version | grep -o 'amzn.*' || echo '')
 %if %{defined _this_uek_kmp_version} && "%{_this_uek_kmp_version}" != ""
+# weak-updates for recognized Oracle Linux 7+ UEK builds.
+# Avoid backslashes: RPM removes one escaping layer from a macro definition.
+%define _bsr_uek_os_major %(echo %{kernel_version} | sed -nE '/^[0-9]+[.][0-9]+[.][0-9]+-[0-9.]+[.]el[0-9]+uek[.](x86_64|aarch64)$/ { s/.*[.]el//; s/uek[.].*//; p; }')
+%if 0%{?_bsr_uek_os_major} >= 7
+%kernel_module_package -s build/linux/kmodtool-bsr-uek -v %_this_kmp_version -n bsr -f filelist-redhat -p preamble-uek
+%else
 %kernel_module_package -v %_this_kmp_version -n bsr -f filelist-redhat -p preamble-uek
+%endif
 %else
 %if %{defined _this_amzn_kmp_version} && "%{_this_amzn_kmp_version}" != ""
 %kernel_module_package -v %_this_kmp_version -n bsr -f filelist-redhat -p preamble-amzn
@@ -111,7 +117,7 @@ for flavor in %flavors_to_build; do
     %bsr_resolve_ksrc
     #make -C %{kernel_source $flavor} M=$PWD/obj/$flavor
     make -C obj/$flavor %{_smp_mflags} all KDIR=$ksrc
-    # BSR-659 module sign for secure boot support
+    # module sign for secure boot support
     %if %{with modsign}
     ln -s -f ../pki obj/
     make -C obj/$flavor modsign KDIR=$ksrc
@@ -124,7 +130,7 @@ export INSTALL_MOD_PATH=$RPM_BUILD_ROOT
 %if %{defined kernel_module_package_moddir}
 export INSTALL_MOD_DIR=%{kernel_module_package_moddir bsr}
 %else
-# BSR-1089 support for suse
+# support for suse
 %if %{defined suse_kernel_module_package}
 export INSTALL_MOD_DIR=updates
 %else
@@ -145,14 +151,14 @@ for flavor in %flavors_to_build ; do
     mv obj/$flavor/.kernel.config.gz obj/k-config-$kernelrelease.gz
     mv obj/$flavor/Module.symvers ../../RPMS/Module.symvers.$kernelrelease.$flavor.%{_arch}
 done
-# BSR-1089 support for suse
+# support for suse
 %if %{defined suse_kernel_module_package}
 # On SUSE, putting the modules into the default path determined by
 # %kernel_module_package_moddir is enough to give them priority over
 # shipped modules.
 rm -f bsr.conf
 %endif
-# BSR-659 install public key for secure boot support
+# install public key for secure boot support
 %if %{with modsign}
 mkdir -p $RPM_BUILD_ROOT/etc/pki/mantech
 install -m 0644 pki/bsr_signing_key_pub.der $RPM_BUILD_ROOT/etc/pki/mantech
@@ -169,6 +175,33 @@ echo "override bsr * weak-updates" \
 rm -rf %{buildroot}
 
 %changelog
+* Mon Dec 7 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.16.0
+- New upstream release.
+
+* Fri Nov 20 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.15.1
+- New upstream release.
+
+* Tue Nov 17 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.15.0
+- New upstream release.
+
+* Wed Oct 21 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.5
+- New upstream release.
+
+* Mon Oct 19 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.4
+- New upstream release.
+
+* Thu Oct 15 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.3
+- New upstream release.
+
+* Tue Oct 13 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.2
+- New upstream release.
+
+* Wed Oct 7 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.1
+- New upstream release.
+
+* Mon Sep 21 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.0
+- New upstream release.
+
 * Mon Aug 24 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.13.2
 - New upstream release.
 

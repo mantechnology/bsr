@@ -24,7 +24,6 @@ inline bool xfs_sb_version_hascrc(struct xfs_sb *sbp)
 	return be16_to_cpu(XFS_SB_VERSION_NUM(sbp)) == XFS_SB_VERSION_5;
 }
 
-// BSR-1370
 static loff_t find_leaf_node(struct file *fd, loff_t str_offset, loff_t ag_blocks_offset, unsigned int ag_no, int blk_size) 
 {
     loff_t offset, cur_offset = str_offset;
@@ -109,10 +108,9 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 	sect_size = be16_to_cpu(xfs_sb->sb_sectsize);
 	total_block = be64_to_cpu(xfs_sb->sb_dblocks);
 	
-	// BSR-1121
 	remaining_block = total_block % BITS_PER_BYTE;
 	bitmap_size = ALIGN(total_block, BITS_PER_BYTE) / BITS_PER_BYTE;
-	// BSR-818 fix to execute vmalloc() when kmalloc() fails
+	// fix to execute vmalloc() when kmalloc() fails
 	bitmap_buf = (PVOLUME_BITMAP_BUFFER)bsr_kvmalloc(sizeof(VOLUME_BITMAP_BUFFER) + bitmap_size, GFP_ATOMIC|__GFP_NOWARN);
 
 	if (bitmap_buf == NULL) {
@@ -146,7 +144,7 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 		// find first btree leaf block
 
 		/**
-		 * BSR-725 read xfs_agf
+		 * read xfs_agf
 		 * 
 		 * from xfs_format.h
 		 *
@@ -163,7 +161,7 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 		ret = bsr_read(fd, (char *)&agf, sizeof(struct xfs_agf), &fd->f_pos);
 		
 		// Move position to btree first leaf block
-		// BSR-725 fix to set the offset using agf_roots
+		// fix to set the offset using agf_roots
 		offset = fd->f_op->llseek(fd, (ag_blocks_offset * ag_no + be32_to_cpu(agf.agf_roots[0])) * blk_size, SEEK_SET);
 		if (offset < 0) {
 			bsr_err(93, BSR_LC_BITMAP, NO_OBJECT, "Failed to read xfs bitmap due to failure to lseek first leaf node of btree_block (err=%lld)", offset);
@@ -187,7 +185,6 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 			}
 		}
 
-		// BSR-1370
 		if (be32_to_cpu(btsb.bb_magic) != XFS_ABTB_MAGIC &&
 			be32_to_cpu(btsb.bb_magic) != XFS_ABTB_CRC_MAGIC) {
 			bsr_err(133, BSR_LC_BITMAP, NO_OBJECT, "Invalid b-tree block magic number %x", be32_to_cpu(btsb.bb_magic));
@@ -198,7 +195,7 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 		if(bb_level != 0) {
 			loff_t leaf_node_offset;
 			
-			// BSR-1370 if bb_level is not 0, find the leaf node because it is an internal node.
+			// if bb_level is not 0, find the leaf node because it is an internal node.
 			leaf_node_offset = find_leaf_node(fd, (ag_blocks_offset * ag_no + be32_to_cpu(agf.agf_roots[0])) * blk_size, ag_blocks_offset, ag_no, blk_size);
 			if(leaf_node_offset == -1) {
 				bsr_err(96, BSR_LC_BITMAP, NO_OBJECT, "Failed to read xfs bitmap due to failure to read leaf node (err=%hd)", bb_level);
@@ -240,7 +237,6 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 					goto fail_and_free;
 				}
 
-				// BSR-1370
 				if (be32_to_cpu(btsb.bb_magic) != XFS_ABTB_MAGIC &&
 					be32_to_cpu(btsb.bb_magic) != XFS_ABTB_CRC_MAGIC) {
 					bsr_err(133, BSR_LC_BITMAP, NO_OBJECT, "Invalid b-tree block magic number %x", be32_to_cpu(btsb.bb_magic));
@@ -281,14 +277,14 @@ PVOLUME_BITMAP_BUFFER read_xfs_bitmap(struct file *fd, struct xfs_sb *xfs_sb)
 			bb_leftsib = be32_to_cpu(btsb.bb_u.s.bb_leftsib);
 			bb_rightsib = be32_to_cpu(btsb.bb_u.s.bb_rightsib);
 
-			// BSR-823 cpu occupancy prevention
+			// cpu occupancy prevention
 			cond_resched();
 
 		} while(bb_rightsib > 0);
 
 	}
 	
-	// BSR-1121 sets the bit to 0 for the unused area.
+	// sets the bit to 0 for the unused area.
 	if(remaining_block) {
 		int r;
 		for(r = remaining_block; r < BITS_PER_BYTE; r++)

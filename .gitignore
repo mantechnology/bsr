@@ -26,3 +26,6 @@ bsr-platform/.*cmd
 
 pki/*.priv
 pki/*.der
+
+*.vcxproj.user
+/build/cert/*.cer

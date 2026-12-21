@@ -175,7 +175,7 @@ static __inline int list_is_last(const struct list_head *list, const struct list
  * @head:	the head for your list.
  * @member:	the name of the list_struct within the struct.
  */
-// DW-987 fix NULL reference by container_of
+// fix NULL reference by container_of
 #define list_for_each_entry_ex(type, pos, head, member) \
 	if((head)->next != NULL )	\
 		for (pos = list_entry((head)->next, type, member);	\
@@ -188,7 +188,7 @@ static __inline int list_is_last(const struct list_head *list, const struct list
  * @head:	the head for your list.
  * @member:	the name of the list_struct within the struct.
  */
-// DW-987 fix NULL reference by container_of
+// fix NULL reference by container_of
 #define list_for_each_entry_reverse_ex(type, pos, head, member)			\
 	if((head)->prev != NULL )	\
 		for (pos = list_entry((head)->prev, type, member);	\
@@ -208,7 +208,7 @@ static __inline int list_is_last(const struct list_head *list, const struct list
  * Continue to iterate over list of given type, continuing after
  * the current position.
  */
-// DW-987 fix NULL reference by container_of
+// fix NULL reference by container_of
 #define list_for_each_entry_continue_ex(type, pos, head, member) 		\
 	if(pos->member.next != NULL )	\
 		for (pos = list_entry(pos->member.next, type, member);	\
@@ -222,7 +222,7 @@ static __inline int list_is_last(const struct list_head *list, const struct list
  * @head:	the head for your list.
  * @member:	the name of the list_struct within the struct.
  */
-// DW-987 fix NULL reference by container_of
+// fix NULL reference by container_of
 #define list_for_each_entry_safe_ex(type, pos, n, head, member)                  \
 		if((head)->next != NULL )	\
 			for (pos = list_entry((head)->next, type, member),      \

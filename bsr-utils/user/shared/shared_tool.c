@@ -40,8 +40,8 @@
 
 const char* shell_escape(const char* s)
 {
-	/* ugly static buffer. so what. */
-	static char buffer[1024];
+	/* Include the full escaped runtime userdata argument in dry-run output. */
+	static char buffer[2 * (BSR_USERDATA_SIZE + sizeof("--userdata="))];
 	char *c = buffer;
 
 	if (s != NULL) {
@@ -79,7 +79,6 @@ void unescape(char *txt)
 	e = ue = txt;
 	
 #ifdef _LIN
-	// BSR-1055
 	if (skip_unescape)
 		return;
 #endif
@@ -534,7 +533,7 @@ bool random_by_dev_urandom(void *buffer, size_t len)
 	if (len == 0)
 		return false;
 
-	// DW-1779 generate random numbers based on length.
+	// generate random numbers based on length.
 	uint8_t *r;
 
 	srand(time(NULL));
@@ -799,7 +798,7 @@ int dt_minor_of_dev(const char *device)
 	int digits_only = only_digits(device);
 	const char *c = device;
 
-	// BSR-867 get minor value from device name regardless of platform
+	// get minor value from device name regardless of platform
 	if (strstr(device, "bsr") == NULL) {
 		if (!digits_only) {
 			if (1 == strlen(c)) {
@@ -822,7 +821,7 @@ int dt_minor_of_dev(const char *device)
 		* Interpreting any digits as minor number is dangerous!
 		*/
 		if (!digits_only) {
-			// BSR-386 rename "bsr" to "bsr" to be the same as name of major device due to pvcreate error
+			// Match the block major device name to avoid pvcreate errors.
 			if (!strncmp("/dev/bsr", device, 8) &&
 				only_digits(device + 8))
 				c = device + 8;

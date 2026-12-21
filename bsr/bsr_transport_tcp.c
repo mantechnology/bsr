@@ -110,7 +110,6 @@ static void dtt_set_rcvtimeo(struct bsr_transport *transport, enum bsr_stream st
 static long dtt_get_rcvtimeo(struct bsr_transport *transport, enum bsr_stream stream);
 static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream, struct page *page,
 		int offset, size_t size, 
-		// BSR-1116
 		int type, unsigned msg_flags);
 static int dtt_send_zc_bio(struct bsr_transport *, struct bio *bio);
 static bool dtt_stream_ok(struct bsr_transport *transport, enum bsr_stream stream);
@@ -163,16 +162,15 @@ static struct bsr_transport_ops dtt_ops = {
 	     path;						\
 	     path = __bsr_next_path_ref(path, transport))
 
-// BSR-683
 #ifdef _LIN
 int bsr_kernel_sendmsg(struct bsr_transport *transport, struct socket *socket, struct msghdr *msg, struct kvec *iov) {
 	int rv;
 
 	rv = kernel_sendmsg(socket, msg, iov, 1, iov->iov_len);
-	// BSR-764 delay socket send
+	// delay socket send
 	if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE4) 
 		force_delay(g_simul_perf.delay_time);
-	if ((atomic_read(&g_bsrmon_run) & (1 << BSRMON_NETWORK_SPEED)) && (rv > 0) && transport)
+	if ((atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_NETWORK_SPEED)) && (rv > 0) && transport)
 		atomic_add64(rv, &transport->sum_sent);
 
 	return rv;
@@ -182,10 +180,10 @@ static int bsr_kernel_recvmsg(struct bsr_transport *transport, struct socket *so
 	int rv;
 
 	rv = kernel_recvmsg(socket, msg, iov, 1, iov->iov_len, msg->msg_flags);
-	// BSR-764 delay socket receive
+	// delay socket receive
 	if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE5) 
 		force_delay(g_simul_perf.delay_time);
-	if ((atomic_read(&g_bsrmon_run) & (1 << BSRMON_NETWORK_SPEED)) && (rv > 0) && transport)
+	if ((atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_NETWORK_SPEED)) && (rv > 0) && transport)
 		atomic_add64(rv, &transport->sum_recv);
 
 	return rv;
@@ -244,7 +242,7 @@ static void dtt_nodelay(struct socket *socket)
 
 #ifdef _LIN
 /*
- * BSR-1618 TCP_USER_TIMEOUT setting:
+ * TCP_USER_TIMEOUT setting:
  * Specifies the maximum time (in milliseconds) that transmitted data
  * is allowed to remain in the send queue without being acknowledged.
  * If this time is exceeded, TCP forcibly terminates the connection
@@ -259,7 +257,6 @@ static void bsr_set_tcp_user_timeout(struct socket *socket, int timeout_ms)
 #endif
 }
 
-// BSR-1618
 static void bsr_set_keepalive(struct socket *socket)
 {
 #ifdef COMPAT_HAVE_SOCK_SET_KEEPALIVE
@@ -307,7 +304,7 @@ fail:
 	return -ENOMEM;
 }
 
-// DW-1204 added argument bFlush.
+// added argument bFlush.
 #ifdef _LIN_SEND_BUF
 static void dtt_free_one_sock(struct socket *socket, bool bFlush, struct _buffering_attr *attr)
 #else // _WIN_SEND_BUF, _LIN, _WIN
@@ -320,7 +317,7 @@ static void dtt_free_one_sock(struct socket *socket, bool bFlush)
 #endif
 
 #ifdef _SEND_BUF
-		// DW-1204 flushing send buffer takes too long when network is slow, just shut it down if possible.
+		// flushing send buffer takes too long when network is slow, just shut it down if possible.
 		if (!bFlush)
 			kernel_sock_shutdown(socket, SHUT_RDWR);
 		
@@ -341,7 +338,7 @@ static void dtt_free_one_sock(struct socket *socket, bool bFlush)
 			//ZwClose (attr->send_buf_thread_handle);
             attr->send_buf_thread_handle = NULL;
 
-			// BSR-12 its code present in sock_release() of bsr.
+			// its code present in sock_release() of bsr.
 			if(attr->bab) {
 				if(attr->bab->static_big_buf) {
 					sub_kvmalloc_mem_usage(attr->bab->static_big_buf, MAX_ONETIME_SEND_BUF);
@@ -352,8 +349,8 @@ static void dtt_free_one_sock(struct socket *socket, bool bFlush)
 #endif
 #endif
 
-		// DW-1173 shut the socket down after send buf thread goes down.
-		if (bFlush) // DW-1204
+		// shut the socket down after send buf thread goes down.
+		if (bFlush)
 			kernel_sock_shutdown(socket, SHUT_RDWR);
 
 		sock_release(socket);
@@ -372,7 +369,7 @@ static void dtt_free(struct bsr_transport *transport, enum bsr_tr_free_op free_o
 
 	for (i = DATA_STREAM; i <= CONTROL_STREAM; i++) {
 		if (tcp_transport->stream[i]) {
-			// DW-1204 provide boolean if send buffer has to be flushed.
+			// provide boolean if send buffer has to be flushed.
 #ifdef _LIN_SEND_BUF
 			dtt_free_one_sock(tcp_transport->stream[i], test_bit(DISCONNECT_FLUSH, &transport->flags), &tcp_transport->buffering_attr[i]);
 #else // _WIN_SEND_BUF, _LIN, _WIN
@@ -382,7 +379,7 @@ static void dtt_free(struct bsr_transport *transport, enum bsr_tr_free_op free_o
 
 			tcp_transport->stream[i] = NULL;
 #ifdef _LIN_SEND_BUF
-			// BSR-12 NULL assignment of bab for reallocation on reconnection.
+			// NULL assignment of bab for reallocation on reconnection.
 			tcp_transport->buffering_attr[i].bab = NULL;
 #endif
 		}
@@ -587,7 +584,7 @@ static int dtt_recv_pages(struct bsr_transport *transport, struct bsr_page_chain
 		goto fail;
 	}
 	else if (err != (int)size) {
-		// DW-1502 If the size of the received data differs from the expected size, the consistency will be broken.
+		// If the size of the received data differs from the expected size, the consistency will be broken.
 		bsr_err(23, BSR_LC_SOCKET, NO_OBJECT, "Failed to receive page due to wrong data (expected size:%d, received size:%d)", (int)size, err);
 		err = -EIO;		
 		
@@ -606,7 +603,7 @@ static int dtt_recv_pages(struct bsr_transport *transport, struct bsr_page_chain
 			goto fail;
 		}
 		else if (err != (int)len) {
-			// DW-1502 If the size of the received data differs from the expected size, the consistency will be broken.
+			// If the size of the received data differs from the expected size, the consistency will be broken.
 			bsr_err(24, BSR_LC_SOCKET, NO_OBJECT,"Failed to receive page due to wrong data (expected size:%d, received size:%d)", (int)len, err);
 			err = -EIO;
 			goto fail;
@@ -680,7 +677,7 @@ static void dtt_setbufsize(struct socket *socket, signed long long snd,
     }
 #else // _LIN
 	/* open coded SO_SNDBUF, SO_RCVBUF */
-	// BSR-456 When using send buffer, socket buffer uses the default size.
+	// When using send buffer, socket buffer uses the default size.
 #ifndef _SEND_BUF
 	if (snd) {
 		socket->sk->sk_sndbuf = snd;
@@ -701,7 +698,7 @@ static bool dtt_path_cmp_addr(struct dtt_path *path, struct bsr_connection *conn
 
 	addr_size = min(bsr_path->my_addr_len, bsr_path->peer_addr_len);
 
-	// DW-1452 Consider interworking with DRX 
+	// Consider interworking with DRX
 	if (bsr_path->my_addr_len == bsr_path->peer_addr_len) {
 		int my_node_id, peer_node_id; 
 		bsr_debug_conn("my_addr_len == peer_addr_len compare node_ids"); 
@@ -758,7 +755,7 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 	peer_addr = path->path.peer_addr;
 
 	what = "sock_create_kern";
-#ifdef _WIN // DW-1007 replace wskconnect with wsksocketconnect for VIP source addressing problem	
+#ifdef _WIN // replace wskconnect with wsksocketconnect for VIP source addressing problem
 
 	socket = kzalloc(sizeof(struct socket), 0, 'D1SB');
 	if (!socket) {
@@ -788,9 +785,9 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 
 	socket->sk = CreateSocketConnect(socket, SOCK_STREAM, IPPROTO_TCP, (PSOCKADDR)&my_addr, (PSOCKADDR)&peer_addr, &status, &dispatchDisco, (PVOID*)socket);
 
-	// BSR-1387 if the resource setting IP is not local, connect to all interfaces when setting "disable_ip_verify".
+	// if the resource setting IP is not local, connect to all interfaces when setting "disable_ip_verify".
 	if (path->path.disable_ip_verify && (status == STATUS_INVALID_ADDRESS_COMPONENT)) {
-		// DW-835 Bind fail issue(fix with INADDR_ANY address parameter) 
+		// Bind fail issue(fix with INADDR_ANY address parameter)
 		if (my_addr.ss_family == AF_INET) 
 			addr4.sin_family = AF_INET;
 		else 
@@ -807,8 +804,7 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 		bsr_debug(88, BSR_LC_SOCKET, NO_OBJECT, "dtt_try_connect: CreateSocketConnect fail status:%x socket->sk:%p", status, socket->sk);
 		switch (status) {
 		case STATUS_CONNECTION_REFUSED: err = -ECONNREFUSED; break;
-		// DW-1272
-		// DW-1290 retry CreateSocketConnect if STATUS_INVALID_ADDRESS_COMPONENT
+		// retry CreateSocketConnect if STATUS_INVALID_ADDRESS_COMPONENT
 		case STATUS_INVALID_ADDRESS_COMPONENT: err = -EAGAIN; break;
 		case STATUS_INVALID_DEVICE_STATE: err = -EAGAIN; break;
 		case STATUS_NETWORK_UNREACHABLE: err = -ENETUNREACH; break;
@@ -842,6 +838,8 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 		goto out;
 	}
 
+	bsr_sk_net_refcnt_upgrade(socket->sk);
+
 	socket->sk->sk_rcvtimeo = socket->sk->sk_sndtimeo = connect_int * HZ;
 
 	dtt_setbufsize(socket, sndbuf_size, rcvbuf_size);
@@ -855,16 +853,15 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 	*/
 	what = "bind before connect";
 
-	err = socket->ops->bind(socket, (struct sockaddr *) &my_addr, path->path.my_addr_len);
-	// BSR-1387
+	err = bsr_sock_bind(socket, (struct sockaddr *) &my_addr, path->path.my_addr_len);
 	if(path->path.disable_ip_verify && (err == -EADDRNOTAVAIL)) {
-		// DW-835 Bind fail issue(fix with INADDR_ANY address parameter) 
+		// Bind fail issue(fix with INADDR_ANY address parameter)
 		if (my_addr.ss_family == AF_INET) 
 			addr4.sin_family = AF_INET;
 		else
 			addr6.sin6_family = AF_INET6;
 
-		err = socket->ops->bind(socket, (my_addr.ss_family == AF_INET ? (struct sockaddr *)&addr4 : (struct sockaddr *)&addr6), path->path.my_addr_len);
+		err = bsr_sock_bind(socket, (my_addr.ss_family == AF_INET ? (struct sockaddr *)&addr4 : (struct sockaddr *)&addr6), path->path.my_addr_len);
 
 		if(!err)
 			bsr_info(109, BSR_LC_SOCKET, NO_OBJECT, "Unable to connect with resource settings IP and \"disable_ip_verify\" is set, attempting to connect to any interfaces.");
@@ -876,7 +873,7 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 	/* connect may fail, peer not yet available.
 	 * stay C_CONNECTING, don't go Disconnecting! */
 	what = "connect";
-	err = socket->ops->connect(socket, (struct sockaddr *) &peer_addr,
+	err = bsr_sock_connect(socket, (struct sockaddr *) &peer_addr,
 				   path->path.peer_addr_len, 0);
 	
 #endif 	
@@ -895,7 +892,6 @@ static int dtt_try_connect(struct bsr_transport *transport, struct dtt_path *pat
 			err = -EAGAIN;
 			break;
 #ifdef _LIN
-		// BSR-721
 		case -EINVAL:
 			err = -EADDRNOTAVAIL;
 			break;
@@ -908,16 +904,15 @@ out:
 		if (socket) {
 			sock_release(socket);
 #ifdef _WIN
-			// DW-2139 socket may not be released after sock_release() call in case of connection failure
+			// socket may not be released after sock_release() call in case of connection failure
 			if (socket && !socket->sk)
 				kfree(socket);
 #endif
 		}
 #ifdef _WIN
-		// DW-1272 : retry CreateSocketConnect if STATUS_INVALID_ADDRESS_COMPONENT
+		// retry CreateSocketConnect if STATUS_INVALID_ADDRESS_COMPONENT
 		if (err != -EAGAIN && err != -EINVALADDR)
 #else // _LIN
-		// BSR-721
 		if (err != -EAGAIN && err != -EADDRNOTAVAIL)
 #endif
 			tr_err(transport, "%s failed, err = %d", what, err);
@@ -993,6 +988,38 @@ static bool dtt_socket_ok_or_free(struct socket **socket)
 	return false;
 }
 
+/* Windows jiffies are pointer-sized, including on 64-bit builds. */
+#ifdef _WIN
+typedef ULONG_PTR dtt_ticks_t;
+#else
+typedef unsigned long dtt_ticks_t;
+#endif
+
+/* abandon a partial HA handshake after allowing both channels
+ * an outgoing attempt. These sockets are owned by the connecting thread.
+ */
+static bool dtt_initial_path_expired(struct socket **data, struct socket **control,
+				     struct dtt_path **first_path,
+				     dtt_ticks_t started, dtt_ticks_t timeout)
+{
+	if (!*first_path || (*data && *control) ||
+	    !time_after_eq(jiffies, started + timeout))
+		return false;
+
+	if (*data) {
+		kernel_sock_shutdown(*data, SHUT_RDWR);
+		sock_release(*data);
+		*data = NULL;
+	}
+	if (*control) {
+		kernel_sock_shutdown(*control, SHUT_RDWR);
+		sock_release(*control);
+		*control = NULL;
+	}
+	*first_path = NULL;
+	return true;
+}
+
 static bool dtt_connection_established(struct bsr_transport *transport,
 				       struct socket **socket1,
 				       struct socket **socket2,
@@ -1002,13 +1029,17 @@ static bool dtt_connection_established(struct bsr_transport *transport,
 	int timeout, good = 0;
 
 	if (!*socket1 || !*socket2) {
-		bsr_debug_conn("!*socket || !*socket2 and return false"); 
+		/* a failed half-open path must not pin HA reconnects. */
+		dtt_socket_ok_or_free(socket1);
+		dtt_socket_ok_or_free(socket2);
+		if (!*socket1 && !*socket2)
+			*first_path = NULL;
 		return false;
 	}
 
 	rcu_read_lock();
 	nc = rcu_dereference(transport->net_conf);
-	// BSR-798 It's too long to use ping-timeout. Use sock-check-timeout to set it short.
+	// It's too long to use ping-timeout. Use sock-check-timeout to set it short.
 	timeout = nc->sock_check_timeo * HZ / 10;
 	rcu_read_unlock();
 	schedule_timeout_interruptible(timeout);
@@ -1016,7 +1047,7 @@ static bool dtt_connection_established(struct bsr_transport *transport,
 	good += dtt_socket_ok_or_free(socket1);
 	good += dtt_socket_ok_or_free(socket2);
 
-	if (good == 0)
+	if (!*socket1 && !*socket2)
 		*first_path = NULL;
 
 	return good == 2;
@@ -1063,7 +1094,7 @@ static void unregister_state_change(struct sock *sock, struct dtt_listener *list
 #ifdef _WIN
 	UNREFERENCED_PARAMETER(sock);
 
-	// DW-1483 WSK_EVENT_ACCEPT disable	
+	// WSK_EVENT_ACCEPT disable
 	NTSTATUS status = SetEventCallbacks(listener->s_listen, WSK_EVENT_ACCEPT | WSK_EVENT_DISABLE);
 	bsr_debug(89, BSR_LC_SOCKET, NO_OBJECT,"WSK_EVENT_DISABLE (listener = 0x%p)", listener);
 	if (!NT_SUCCESS(status)) {
@@ -1205,7 +1236,7 @@ retry:
 	}
 
 #ifdef _WIN_SEND_BUF
-	// DW-2174 prevents invalid memory references.
+	// prevents invalid memory references.
 	rcu_read_lock_w32_inner();
 	nc = rcu_dereference(transport->net_conf);
 	sndbuf_size = nc->sndbuf_size;
@@ -1325,7 +1356,7 @@ retry:
 	}
 
 #ifdef _LIN_SEND_BUF	
-	// DW-2174 prevents invalid memory references.
+	// prevents invalid memory references.
 	rcu_read_lock();
 	nc = rcu_dereference(transport->net_conf);
 	sndbuf_size = nc->sndbuf_size;
@@ -1366,7 +1397,7 @@ static int dtt_receive_first_packet(struct bsr_tcp_transport *tcp_transport, str
 		return -EIO;
 	}
 	
-	// BSR-798 It's too long to use ping-timeout. Use sock-check-timeout to set it short.
+	// It's too long to use ping-timeout. Use sock-check-timeout to set it short.
 #ifdef _WIN
 	socket->sk_linux_attr->sk_rcvtimeo = nc->sock_check_timeo * 4 * HZ / 10;
 #else // _LIN
@@ -1429,11 +1460,10 @@ static void dtt_incoming_connection(struct sock *sock)
 	
 	spin_lock_bh(&resource->listeners_lock);	
 
-	// DW-1498 Find the listener that matches the LocalAddress in resource-> listeners.
+	// Find the listener that matches the LocalAddress in resource-> listeners.
 	list_for_each_entry_ex(struct bsr_listener, listener, &resource->listeners, list) {
 		bsr_debug_conn("listener->listen_addr:%s ", get_ip4(buf, sizeof(buf), (struct sockaddr_in*)&listener->listen_addr));
 		if (addr_and_port_equal(&listener->listen_addr, (const SOCKADDR_STORAGE_EX *)LocalAddress) ||
-			// BSR-1387
 			((addr_any(&listener->listen_addr) && port_equal(&listener->listen_addr, (const SOCKADDR_STORAGE_EX *)LocalAddress)))) {
 			find_listener = true;
 			break;
@@ -1491,7 +1521,7 @@ static void dtt_incoming_connection(struct sock *sock)
 	struct dtt_listener *listener2 = container_of(listener, struct dtt_listener, listener);
 	if (path2) {
 		bsr_debug_conn("if(path) path->socket = s_estab");
-		if (path2->socket) // DW-1567 fix system handle leak
+		if (path2->socket) // fix system handle leak
 		{
 			bsr_info(28, BSR_LC_SOCKET, resource, "The socket that was previously accept socket(0x%p) has not been removed yet. Do not accept socket until uninstallation.", path2->socket);
 			goto not_accept;
@@ -1502,7 +1532,7 @@ static void dtt_incoming_connection(struct sock *sock)
 	}
 	else {
 		bsr_debug_conn("else listener->paccept_socket = AccceptSocket");
-		if (listener2->paccept_socket) // DW-1567 fix system handle leak
+		if (listener2->paccept_socket) // fix system handle leak
 		{
 			bsr_info(29, BSR_LC_SOCKET, resource, "The socket that was previously accept socket(0x%p) has not been removed yet. Do not accept socket until uninstallation.", listener2->paccept_socket);
 			goto not_accept;
@@ -1533,7 +1563,7 @@ not_accept:
 	struct dtt_listener *listener;
 	void(*state_change)(struct sock *sock);
 
-	// BSR-1090 sock->sk_user_data is removed from unregister_state_change(), so a lock is added for synchronization
+	// sock->sk_user_data is removed from unregister_state_change(), so a lock is added for synchronization
 	write_lock_bh(&sock->sk_callback_lock);
 	listener = sock->sk_user_data;
 	if (listener) {
@@ -1566,7 +1596,6 @@ static void dtt_destroy_listener(struct bsr_listener *generic_listener)
 	sock_release(listener->s_listen);
 	bsr_kfree(listener);
 
-	// DW-1483
 	listener = NULL;
 }
 
@@ -1650,6 +1679,8 @@ static int dtt_create_listener(struct bsr_transport *transport,
 		s_listen = NULL;
 		goto out;
 	}
+	/* Accepted children inherit their own netns references from this listener. */
+	bsr_sk_net_refcnt_upgrade(s_listen->sk);
 #endif
 
 #ifdef _WIN
@@ -1669,7 +1700,7 @@ static int dtt_create_listener(struct bsr_transport *transport,
 	what = "bind before listen";
 #ifdef _WIN
 
-	// DW-835 Bind fail issue(fix with INADDR_ANY address parameter) 
+	// Bind fail issue(fix with INADDR_ANY address parameter)
 	if (my_addr.ss_family == AF_INET) {
 		((struct sockaddr_in*)&my_addr)->sin_addr.s_addr = INADDR_ANY;
 	} 
@@ -1677,7 +1708,7 @@ static int dtt_create_listener(struct bsr_transport *transport,
 	status = Bind(s_listen, (PSOCKADDR)&my_addr);
 	
 	if (!NT_SUCCESS(status)) {
-		// BSR-1415 listen as any only if you don't check IP.
+		// listen as any only if you don't check IP.
 		if (my_addr.ss_family == AF_INET6 && disable_ip_verify) {
 			memset(&((struct sockaddr_in6*)&my_addr)->sin6_addr, 0, sizeof(((struct sockaddr_in6*)&my_addr)->sin6_addr));
 			((struct sockaddr_in6*)&my_addr)->sin6_scope_id = 0;
@@ -1705,20 +1736,20 @@ static int dtt_create_listener(struct bsr_transport *transport,
 	addr_len = addr->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6)
 		: sizeof(struct sockaddr_in);
 
-	// BSR-1387 listen for all interfaces the same as Windows.
+	// listen for all interfaces the same as Windows.
 	if(my_addr.ss_family == AF_INET) {
 		((struct sockaddr_in*)&my_addr)->sin_addr.s_addr = INADDR_ANY;
 	} 
 
-	err = s_listen->ops->bind(s_listen, (struct sockaddr *)&my_addr, addr_len);
+	err = bsr_sock_bind(s_listen, (struct sockaddr *)&my_addr, addr_len);
 
 	if (err) {
-		// BSR-1415 listen as any only if you don't check IP.
+		// listen as any only if you don't check IP.
 		if (my_addr.ss_family == AF_INET6 && disable_ip_verify) {
 			memset(&((struct sockaddr_in6*)&my_addr)->sin6_addr, 0, sizeof(((struct sockaddr_in6*)&my_addr)->sin6_addr));
 			((struct sockaddr_in6*)&my_addr)->sin6_scope_id = 0;
 
-			err = s_listen->ops->bind(s_listen, (struct sockaddr *)&my_addr, addr_len);
+			err = bsr_sock_bind(s_listen, (struct sockaddr *)&my_addr, addr_len);
 		}
 	}
 #endif
@@ -1754,7 +1785,7 @@ static int dtt_create_listener(struct bsr_transport *transport,
 	*ret_listener = &listener->listener;
 
 #ifdef _WIN
-	// DW-845 fix crash issue(EventCallback is called when listener is not initialized, then reference to invalid Socketcontext at dtt_inspect_incoming.)
+	// fix crash issue(EventCallback is called when listener is not initialized, then reference to invalid Socketcontext at dtt_inspect_incoming.)
 	status = SetEventCallbacks(s_listen, WSK_EVENT_ACCEPT);
     if (!NT_SUCCESS(status)) {
 		bsr_err(33, BSR_LC_SOCKET, NO_OBJECT, "Failed to create listener due to failure to set wsk accept callback. err(0x%x)", status);
@@ -1773,7 +1804,7 @@ out:
 
 	if (err < 0 &&
 	    err != -EAGAIN && err != -EINTR && err != -ERESTARTSYS && err != -EADDRINUSE 
-#ifdef _LIN // BSR-721
+#ifdef _LIN
 		&& err != -EADDRNOTAVAIL
 #endif
 		)
@@ -1804,7 +1835,6 @@ static void dtt_cleanup_accepted_sockets(struct dtt_path *path)
 #endif
 }
 
-// DW-1398
 void dtt_put_listeners(struct bsr_transport *transport)
 {
 	struct bsr_tcp_transport *tcp_transport =
@@ -1855,6 +1885,8 @@ static int dtt_connect(struct bsr_transport *transport)
 		container_of(transport, struct bsr_tcp_transport, transport);
 	struct bsr_path *bsr_path;
 	struct dtt_path *connect_to_path, *first_path = NULL;
+	dtt_ticks_t initial_started = 0, initial_timeout;
+	bool group_connection;
 	struct socket *dsocket, *csocket;
 	struct net_conf *nc;
 	int timeout, err;
@@ -1943,8 +1975,27 @@ static int dtt_connect(struct bsr_transport *transport)
 #endif
 	spin_unlock(&tcp_transport->paths_lock);
 
+	{
+		rcu_read_lock();
+		nc = rcu_dereference(transport->net_conf);
+		group_connection = nc->peer_node_group[0] ||
+			container_of(transport, struct bsr_connection, transport)->resource->node_opts.group[0];
+		/* Include accept jitter, a second outgoing attempt and initial packets. */
+		initial_timeout = (dtt_ticks_t)nc->connect_int * HZ * 3 +
+			(dtt_ticks_t)nc->timeout * HZ / 10 +
+			(dtt_ticks_t)nc->sock_check_timeo * HZ * 8 / 10;
+		rcu_read_unlock();
+	}
+
 	do {
 		struct socket *s = NULL;
+
+		if (group_connection && first_path) {
+			struct dtt_path *selected = first_path;
+			if (dtt_initial_path_expired(&dsocket, &csocket, &first_path,
+						     initial_started, initial_timeout))
+				connect_to_path = dtt_next_path(tcp_transport, selected);
+		}
 
 		err = dtt_try_connect(transport, connect_to_path, &s);
 
@@ -1968,6 +2019,7 @@ static int dtt_connect(struct bsr_transport *transport)
 
 			if (!first_path) {
 				first_path = connect_to_path;
+				initial_started = jiffies;
 			} else if (first_path != connect_to_path) {
 				tr_warn(transport, "initial pathes crossed A");
 				kernel_sock_shutdown(s, SHUT_RDWR);
@@ -1978,7 +2030,7 @@ static int dtt_connect(struct bsr_transport *transport)
 
 	
 			if (!dsocket && !csocket) {
-				// DW-1452 remove DW-1297 and apply path comparison
+				// Compare paths when neither socket is available.
 				struct bsr_connection *connection =
 					container_of(transport, struct bsr_connection, transport);
 				use_for_data = dtt_path_cmp_addr(first_path, connection);
@@ -1995,7 +2047,7 @@ static int dtt_connect(struct bsr_transport *transport)
 
 			if (use_for_data) {
 				dsocket = s;
-				// DW-1567 add error handling
+				// add error handling
 				if (dtt_send_first_packet(tcp_transport, dsocket, P_INITIAL_DATA, DATA_STREAM) <= 0) {
 					bsr_err(35, BSR_LC_SOCKET, NO_OBJECT, "Failed to connect due to failure to send first packet, dsocket (%p)", dsocket->sk);
 					sock_release(dsocket);
@@ -2005,7 +2057,7 @@ static int dtt_connect(struct bsr_transport *transport)
 			} else {
 				clear_bit(RESOLVE_CONFLICTS, &transport->flags);
 				csocket = s;
-				// DW-1567 add error handling
+				// add error handling
 				if (dtt_send_first_packet(tcp_transport, csocket, P_INITIAL_META, CONTROL_STREAM) <= 0) {
 					bsr_err(36, BSR_LC_SOCKET, NO_OBJECT, "Failed to connect due to failure to send first packet, csocket (%p)", csocket->sk);
 					sock_release(csocket);
@@ -2022,6 +2074,15 @@ static int dtt_connect(struct bsr_transport *transport)
 		}
 
 retry:
+		if (group_connection && first_path) {
+			struct dtt_path *selected = first_path;
+			if (dtt_initial_path_expired(&dsocket, &csocket, &first_path,
+						     initial_started, initial_timeout)) {
+				connect_to_path = dtt_next_path(tcp_transport, selected);
+				ok = false;
+				continue;
+			}
+		}
 		s = NULL;
 		err = dtt_wait_for_connect(transport, connect_to_path->path.listener, &s, &connect_to_path);
 		if (err < 0 && err != -EAGAIN) {
@@ -2045,6 +2106,7 @@ retry:
 
 			if (!first_path) {
 				first_path = connect_to_path;
+				initial_started = jiffies;
 			} else if (first_path != connect_to_path) {
 				tr_warn(transport, "initial pathes crossed P");
 				kernel_sock_shutdown(s, SHUT_RDWR);
@@ -2113,7 +2175,6 @@ randomize:
     status = ControlSocket(dsocket, WskSetOption, SO_REUSEADDR, SOL_SOCKET, sizeof(ULONG), &InputBuffer, 0, NULL, NULL);
     if (!NT_SUCCESS(status)) {
 		bsr_err(37, BSR_LC_SOCKET, NO_OBJECT, "Failed to connect due to failure to set socket control(SO_REUSEADDR).status(0x%x)", status);
-		// DW-1896 
 		//If no error code is returned, dtt_connect is considered successful.
 		//so the following code is executed to reference socket.
 		//but, since socket is NULL, BSOD can occur.
@@ -2168,7 +2229,7 @@ randomize:
 	dsocket->sk->sk_sndtimeo = timeout;
 	csocket->sk->sk_sndtimeo = timeout;
 
-	// BSR-1618 set TCP_USER_TIMEOUT and SO_KEEPALIVE
+	// set TCP_USER_TIMEOUT and SO_KEEPALIVE
 	bsr_set_tcp_user_timeout(dsocket, tcp_ack_timeout);
 	bsr_set_keepalive(dsocket);
 #endif
@@ -2265,7 +2326,6 @@ static void dtt_update_congested(struct bsr_tcp_transport *tcp_transport)
 }
 
 static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream stream, struct page *page, int offset, size_t size, 
-				 // BSR-1116
 				 int type, unsigned msg_flags)
 {
 	struct bsr_tcp_transport *tcp_transport =
@@ -2280,7 +2340,7 @@ static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream stream
 	mm_segment_t oldfs;
 #endif
 
-	// DW-674 safely uncork operation, if socket is not NULL.(bsr 8.4.x referenced)
+	// safely uncork operation, if socket is not NULL.(bsr 8.4.x referenced)
 	if(!socket) { 
 		return -EIO;
 	}
@@ -2306,7 +2366,6 @@ static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream stream
 
 	is_sendbuf = (buffering_attr->send_buf_thread_handle != NULL) && (buffering_attr->bab != NULL);
 
-	// BSR-983
 	if (!is_sendbuf) 
 		transport->ko_count[stream] = transport->net_conf->ko_count;
 
@@ -2322,14 +2381,12 @@ static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream stream
 #endif
 #else // _LIN
 #ifdef _LIN_SEND_BUF
-		// BSR-1116
 		unsigned char* data;
 		if(type)
 			data = (unsigned char* )page;
 		else
 			data = (unsigned char* )page_address(page);
 
-		// BSR-12
 		sent = send_buf(tcp_transport, stream, socket, (void *)(data + offset), len, msg_flags);
 #else		
 		sent = socket->ops->sendpage(socket, page, offset, len, msg_flags);
@@ -2339,7 +2396,7 @@ static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream stream
 #ifdef _SEND_BUF
 			if (sent == -EAGAIN) 
 			{
-				// BSR-977 correct to resend if -EAGAIN error occurs when no send buffer is used
+				// correct to resend if -EAGAIN error occurs when no send buffer is used
 				if (!is_sendbuf) {
 					if (!bsr_stream_send_timed_out(transport, stream)) 
 						continue;
@@ -2360,7 +2417,7 @@ static int dtt_send_page(struct bsr_transport *transport, enum bsr_stream stream
 		len    -= sent;
 		offset += sent;
 
-		// BSR-977 set ko_count if no send buffer is used on successful send.
+		// set ko_count if no send buffer is used on successful send.
 		if (!is_sendbuf)
 			transport->ko_count[stream] = transport->net_conf->ko_count;
 	} while (len > 0 /* THINK && peer_device->repl_state[NOW] >= L_ESTABLISHED */);
@@ -2633,7 +2690,6 @@ static bool dtt_start_send_buffring(struct bsr_transport *transport, signed long
 					else
 						set_bit(IDX_STREAM, &tcp_transport->flags);
 
-					// BSR-1322
 					NTSTATUS Status = PsCreateSystemThread(&attr->send_buf_thread_handle, THREAD_ALL_ACCESS, NULL, NULL, NULL, send_buf_thread, transport);
 					if (!NT_SUCCESS(Status)) {
 						tr_warn(transport, "send-buffering: create thread(%s) failed(0x%08X)", tcp_transport->stream[i]->name, Status);
@@ -2712,7 +2768,6 @@ static bool dtt_start_send_buffring(struct bsr_transport *transport, signed long
 					else
 						set_bit(IDX_STREAM, &tcp_transport->flags);
 
-					// BSR-1322
 					attr->send_buf_thread_handle = kthread_run(send_buf_thread, (void *)transport, "send_buf_thr");
 
 					if(!attr->send_buf_thread_handle || IS_ERR(attr->send_buf_thread_handle)) {

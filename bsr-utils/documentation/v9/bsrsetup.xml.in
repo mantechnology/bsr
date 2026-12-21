@@ -908,6 +908,13 @@
 
 	    <secondary>show</secondary>
 	  </indexterm>
+          <para>The applied <option>disable-ip-verification</option> value is
+          shown as a read-only field for each path. A value of <literal>yes</literal>
+          means IP verification is disabled; <literal>no</literal> is shown
+          with <option>--show-defaults</option>. If the driver does not report
+          the value, the field shows <literal>unknown</literal>. This is the
+          value stored in the driver, not the current configuration file value
+          or an indication that a socket is currently bound to any address. The path field is accepted only when bsradm reads driver configuration for adjust; configure this option in the global section. Use matching versions of bsradm and bsrsetup, because older bsradm parsers do not recognize the path field.</para>
 
 	  <para>Show the current configuration of a resource, or of all
 	  resources.  Available options:

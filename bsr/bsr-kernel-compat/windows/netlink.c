@@ -49,9 +49,7 @@ extern int bsr_adm_resource_opts(struct sk_buff *skb, struct genl_info *info);
 extern int bsr_adm_node_opts(struct sk_buff *skb, struct genl_info *info);
 extern int bsr_adm_get_status(struct sk_buff *skb, struct genl_info *info);
 extern int bsr_adm_get_timeout_type(struct sk_buff *skb, struct genl_info *info);
-// BSR-1392
 extern int bsr_adm_apply_persist_role(struct sk_buff *skb, struct genl_info *info);
-// BSR-1552
 #ifdef _LIN
 extenr int bsr_adm_minor_mount_path(struct sk_buff *skb, struct genl_info *info);
 #endif
@@ -62,7 +60,6 @@ extern int _bsr_adm_get_status(struct sk_buff *skb, struct genl_info * pinfo);
 
 WORKER_THREAD_ROUTINE NetlinkWorkThread;
 
-// BSR-1192
 extern int netlink_work_thread_cnt;
 extern void log_for_netlink_cli_recv(const u8 cmd);
 extern void log_for_netlink_cli_done(const u8 cmd);
@@ -124,7 +121,6 @@ static struct genl_family bsr_genl_family  = {
 // globals
 
 extern struct mutex g_genl_mutex;
-// DW-1998
 extern u8 g_genl_run_cmd;
 extern struct mutex g_genl_run_cmd_mutex;
 
@@ -290,7 +286,7 @@ int genlmsg_unicast(struct sk_buff *skb, struct genl_info *info)
     }
 }
 
-// DW-1229 using global attr may cause BSOD when we receive plural netlink requests. use local attr.
+// using global attr may cause BSOD when we receive plural netlink requests. use local attr.
 struct genl_info * genl_info_new(struct nlmsghdr * nlh, struct socket* sock, struct nlattr **attrs)
 {
     struct genl_info * pinfo = ExAllocateFromNPagedLookasideList(&genl_info_mempool);
@@ -353,7 +349,7 @@ struct sk_buff *genlmsg_new(size_t payload, gfp_t flags)
     if (!skb)
         return NULL;
 
-	// DW-1501 fix failure to alloc genl_msg_mempool
+	// fix failure to alloc genl_msg_mempool
 	RtlZeroMemory(skb, NLMSG_GOODSIZE);
     _genlmsg_init(skb, sizeof(*skb) + payload);
 
@@ -586,7 +582,7 @@ NetlinkWorkThread(PVOID context)
 			}
         }
 
-		// DW-1701 Performs a sanity check on the netlink command, enhancing security.
+		// Performs a sanity check on the netlink command, enhancing security.
 		// verify nlh header field
 		if( ((unsigned int)readcount != nlh->nlmsg_len) 
 			|| (nlh->nlmsg_type < NLMSG_MIN_TYPE) 
@@ -600,7 +596,7 @@ NetlinkWorkThread(PVOID context)
         if (pinfo)
             ExFreeToNPagedLookasideList(&genl_info_mempool, pinfo);
 		
-		// DW-1229 using global attr may cause BSOD when we receive plural netlink requests. use local attr.
+		// using global attr may cause BSOD when we receive plural netlink requests. use local attr.
 		struct nlattr *local_attrs[128];
 
 		pinfo = genl_info_new(nlh, pSock, local_attrs);
@@ -637,15 +633,13 @@ NetlinkWorkThread(PVOID context)
 			NTSTATUS status = STATUS_UNSUCCESSFUL;
             bool locked = true;
 
-			// DW-1432 Except status log
-			// DW-1699 fixup netlink log level. the get series commands are adjusted to log at the trace log level.
+			// Except status log
+			// fixup netlink log level. the get series commands are adjusted to log at the trace log level.
 			cli_info(gmh->minor, "Command (%s:%u)\n", pops->str, cmd);
 			
-			// BSR-1192
 			log_for_netlink_cli_recv(cmd);
-            // BSR-1550 
             if((BSR_ADM_GET_RESOURCES <= cmd) && (cmd <= BSR_ADM_GET_PEER_DEVICES)) {
-				// BSR-1746 allow up handlers to query their resource configuration.
+				// allow up handlers to query their resource configuration.
 				if(BSR_ADM_PRIMARY == g_genl_run_cmd ||
 				   BSR_ADM_SECONDARY == g_genl_run_cmd ||
 				   BSR_ADM_APPLY_PERSIST_ROLE == g_genl_run_cmd ||
@@ -660,10 +654,10 @@ NetlinkWorkThread(PVOID context)
             } else {
                 status = mutex_lock_timeout(&g_genl_mutex, CMD_TIMEOUT_SHORT_DEF * 1000);
             }
-            // DW-1998 set STATUS_SUCNESS under the following conditions even if the mutex is not obtained.
+            // set STATUS_SUCNESS under the following conditions even if the mutex is not obtained.
             mutex_lock(&g_genl_run_cmd_mutex);
 
-			// DW-1998 add an exception condition for the mutex when running BSR_ADM_GET_INITIAL_STATE
+			// add an exception condition for the mutex when running BSR_ADM_GET_INITIAL_STATE
 			if (status != STATUS_SUCCESS &&
 				BSR_ADM_GET_INITIAL_STATE == cmd &&
 				BSR_ADM_ATTACH == g_genl_run_cmd) {
@@ -672,16 +666,14 @@ NetlinkWorkThread(PVOID context)
 			}
 
 			if (STATUS_SUCCESS == status) {
-                // BSR-1550
                 if(cmd != BSR_ADM_GET_INITIAL_STATE && 
                     !((BSR_ADM_GET_RESOURCES <= cmd) && (cmd <= BSR_ADM_GET_PEER_DEVICES)))
                     g_genl_run_cmd = cmd;
-				// DW-1998 if locked is true, unlock before call _genl_ops().
+				// if locked is true, unlock before call _genl_ops().
 				if (locked)
 					mutex_unlock(&g_genl_run_cmd_mutex);
 				err = _genl_ops(pops, pinfo);
 
-				// DW-1998
 				if (locked)
 					mutex_unlock(&g_genl_mutex);
 				else
@@ -691,7 +683,6 @@ NetlinkWorkThread(PVOID context)
 					bsr_err(19, BSR_LC_NETLINK, NO_OBJECT, "command failed while operating. cmd(%u), error(%d)", cmd, err);
 					errcnt++;
 				}
-				// BSR-1192
 				log_for_netlink_cli_done(cmd);
 			} else {
                 mutex_unlock(&g_genl_run_cmd_mutex);
@@ -779,7 +770,7 @@ CONST WSK_CLIENT_CONNECTION_DISPATCH **AcceptSocketDispatch
 					        pLocal->sin_addr.S_un.S_un_b.s_b4,
 					        HTON_SHORT(pLocal->sin_port));
 
-	// DW-1701 Only allow to local loopback netlink command
+	// Only allow to local loopback netlink command
 	if(pRemote->sin_addr.S_un.S_un_b.s_b1 != 0x7f) {
 		bsr_debug(36, BSR_LC_NETLINK, NO_OBJECT, "External connection attempt was made and blocked.");
 		return STATUS_REQUEST_NOT_ACCEPTED;
@@ -800,7 +791,6 @@ CONST WSK_CLIENT_CONNECTION_DISPATCH **AcceptSocketDispatch
 		NetlinkWorkThread,
 		netlinkWorkItem);
 
-// DW-1587 
 // Code Analysis indicates this is obsolete, but it is ok.
 // If the work item is not associated with a device object or device stack, 
 // there is no problem in use, and it is still in use within the Windows file system driver.

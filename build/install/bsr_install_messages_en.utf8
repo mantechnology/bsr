@@ -49,4 +49,6 @@ FailedToReboot=Failed to reboot. Please proceed with the reboot.
 FailedToServiceUninstallForUninstall=Failed to uninstallation service. If you ignore and proceed with uninstallation, please remove the service manually after uninstallation is complete.
 FailedToUninstallfsfltEngineForUninstall=Failed to engine (bsrfsflt.sys) uninstall. If you ignore it and proceed with the removal, please remove the engine manually after the removal is completed.
 FailedToUninstallvfltEngineForUninstall=Failed to engine (bsrvflt.sys) uninstall. If you ignore it and proceed with the removal, please remove the engine manually after the removal is completed.
+CloseLegacyTools=Close the previous BSR utilities and retry the upgrade.
+RemoveLegacyTools=Could not remove obsolete BSR utilities. Close any programs using them and retry.
 FailedToInstallationNotRebootAfterUninstallation=System was not rebooted after uninstalling the installer. Please install the installer after reboot.

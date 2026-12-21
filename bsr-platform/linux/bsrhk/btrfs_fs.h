@@ -14,7 +14,6 @@
 
 #define BTRFS_CHUNK_ITEM_KEY 228
 
-// BSR-1574
 #define BTRFS_SYSTEM_CHUNK_ARRAY_SIZE 2048
 
 #define BTRFS_BLOCK_GROUP_DATA        (1ULL << 0)
@@ -105,7 +104,7 @@ struct btrfs_super_block {
     __le64 cache_generation;
     __le64 uuid_tree_generation;
     __le64 reserved[30];
-    u8 sys_chunk_array[BTRFS_SYSTEM_CHUNK_ARRAY_SIZE]; // BSR-1574
+    u8 sys_chunk_array[BTRFS_SYSTEM_CHUNK_ARRAY_SIZE];
 } __attribute__ ((__packed__));
 
 struct btrfs_header {

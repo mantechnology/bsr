@@ -588,20 +588,9 @@
 	<secondary>usage-count</secondary>
       </indexterm>
 
-      <para>A explained on BSR's <ulink url="http://usage.bsr.org"><citetitle>
-      Online Usage Counter</citetitle></ulink> web page, BSR includes a
-      mechanism for anonymously counting how many installations are using which
-      versions of BSR. The results are available on the web page for anyone to
-      see.</para>
-
-      <para>This parameter defines if a cluster node participates in the usage
-      counter; the supported values are <option>yes</option>,
-      <option>no</option>, and <option>ask</option> (ask the user, the
-      default).</para>
-
-      <para>We would like to ask users to participate in the online usage
-      counter as this provides us valuable feedback for steering the
-      development of BSR.</para>
+      <para>This option is accepted for compatibility with existing configurations.
+      BSR accepts yes, no, and ask without collecting usage data, sending
+      reports, or prompting the user.</para>
     </definition>
   </bsrsetup_option>
   

@@ -1,4 +1,17 @@
-# BSR-861 file added due to difference between rhel and kernel rpm name.
+# file added due to difference between rhel and kernel rpm name.
 %define _rel_version %(echo %kernel_version | awk -F- '{print $1}')
+%if 0%{?_bsr_uek_os_major} >= 7
+# an omitted RPM release accepts updates of the same UEK base
+# version, including OL7 RPM without rich dependencies. weak-modules checks ABI.
+Requires: bsr-utils = %{version}-%{?release}, kernel-uek%{?_isa} = %{_rel_version}
+%if 0%{?_bsr_uek_os_major} == 7
+Requires: system-release(releasever) = 7Server
+# OL7 weak-modules checks for dracut even when --no-initramfs is used.
+Requires(post,postun): dracut
+%else
+Requires: system-release(releasever) = %{_bsr_uek_os_major}
+%endif
+%else
 %define _minor_fix %(echo %kernel_version | awk -F- '{print $2}' | awk -F.x86_64 '{print $1}')
 Requires: bsr-utils = %{version}-%{?release}, kernel-uek = %{_rel_version}-%{_minor_fix}
+%endif

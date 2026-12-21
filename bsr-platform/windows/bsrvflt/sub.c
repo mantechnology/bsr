@@ -121,7 +121,7 @@ mvolRemoveDevice(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		// the value of IoAcquireRemoveLock() return has STATUS_SUCCESS or STATUS_DELETE_PENDING and the value of STATUS_DELETE_PENDING is returned when already in progress.
 		status = IoAcquireRemoveLock(&VolumeExtension->RemoveLock, NULL);
 		if(!NT_SUCCESS(status)) {
-			// DW-2028 when irp is completed in remove, it must always be in STATUS_SUCCESS state.
+			// when irp is completed in remove, it must always be in STATUS_SUCCESS state.
 			Irp->IoStatus.Status = STATUS_SUCCESS;
 			Irp->IoStatus.Information = 0;
 
@@ -137,7 +137,7 @@ mvolRemoveDevice(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 
 	IoReleaseRemoveLockAndWait(&VolumeExtension->RemoveLock, NULL); //wait remove lock
 
-	// DW-2081 the VolumeExtension internal resources should be released before calling the IoDeleteDevice().
+	// the VolumeExtension internal resources should be released before calling the IoDeleteDevice().
 #ifdef _WIN_MULTIVOL_THREAD
 	if (VolumeExtension->WorkThreadInfo) {
 		VolumeExtension->WorkThreadInfo = NULL;		
@@ -149,16 +149,16 @@ mvolRemoveDevice(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 	}
 #endif
 
-	// DW-1541 Remove the VolumeExtension from the device list before deleting the DeviceObject.
+	// Remove the VolumeExtension from the device list before deleting the DeviceObject.
 	MVOL_LOCK();
 	mvolDeleteDeviceList(VolumeExtension);
 	MVOL_UNLOCK();
 
 	if (VolumeExtension->dev) {
-		// DW-1300 get device and get reference.
+		// get device and get reference.
 		struct bsr_device *device = get_device_with_vol_ext(VolumeExtension, FALSE);
 		if (device) {
-			// DW-2033 If a disk is removed while attaching, change to diskless. even in negotiating
+			// If a disk is removed while attaching, change to diskless. even in negotiating
 			if (get_disk_state2(device) >= D_NEGOTIATING || get_disk_state2(device) == D_ATTACHING) {
 				bsr_chk_io_error(device, 1, BSR_FORCE_DETACH);
 
@@ -166,16 +166,16 @@ mvolRemoveDevice(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 				wait_event_interruptible_timeout_ex(device->misc_wait,
 					 get_disk_state2(device) != D_FAILED, timeo, timeo);
 			}			
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			kref_put(&device->kref, bsr_destroy_device);
 		}
 		
-		// DW-1109 put ref count that's been set as 1 when initialized, in add device routine.
+		// put ref count that's been set as 1 when initialized, in add device routine.
 		// deleting block device can be defered if bsr device is using.		
 		blkdev_put(VolumeExtension->dev, 0);
 	}
 
-	// DW-1277 check volume type we marked when bsr attaches.
+	// check volume type we marked when bsr attaches.
 	// for normal volume.
 	if (!test_bit(VOLUME_TYPE_REPL, &VolumeExtension->Flag) && !test_bit(VOLUME_TYPE_META, &VolumeExtension->Flag)) {
 		bsr_info(31, BSR_LC_VOLUME, NO_OBJECT,"Volume:%p (%ws) was removed", VolumeExtension, VolumeExtension->MountPoint);
@@ -189,13 +189,12 @@ mvolRemoveDevice(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		bsr_info(13, BSR_LC_VOLUME, NO_OBJECT,"Meta volume:%p (%ws) was removed", VolumeExtension, VolumeExtension->MountPoint);
 	}
 	
-	// BSR-109
 	memset(VolumeExtension->MountPoint, 0, sizeof(VolumeExtension->MountPoint));
 	memset(VolumeExtension->VolumeGuid, 0, sizeof(VolumeExtension->VolumeGuid));
 	
 	IoDetachDevice(VolumeExtension->TargetDeviceObject);
 
-	// DW-2033 to avoid potential BSOD in mvolGetVolumeSize()
+	// to avoid potential BSOD in mvolGetVolumeSize()
 	VolumeExtension->TargetDeviceObject = NULL;
 
 	IoDeleteDevice(DeviceObject);
@@ -304,7 +303,7 @@ mvolReadWriteDevice(PVOLUME_EXTENSION VolumeExtension, PIRP Irp, ULONG Io, ktime
 		length = irpSp->Parameters.Read.Length;
 	}
 
-	// DW-1300 get device and get reference.
+	// get device and get reference.
 	device = get_device_with_vol_ext(VolumeExtension, TRUE);
 	if (device/* && (mdev->state.role == R_PRIMARY)*/) {
 		struct splitInfo *splitInfo = 0;
@@ -395,7 +394,7 @@ mvolReadWriteDevice(PVOLUME_EXTENSION VolumeExtension, PIRP Irp, ULONG Io, ktime
 	}
 
 fail_put_dev:
-	// DW-1300 failed to go through bsr engine, the irp will be completed with failed status and complete_master_bio won't be called, put reference here.
+	// failed to go through bsr engine, the irp will be completed with failed status and complete_master_bio won't be called, put reference here.
 	if (device)
 		kref_put(&device->kref, bsr_destroy_device);
 
@@ -449,7 +448,6 @@ mvolGetVolumeSize(PDEVICE_OBJECT TargetDeviceObject, PLARGE_INTEGER pVolumeSize)
 // 1. Get mount point by volume extension's PhysicalDeviceName
 // 2. If QueryMountPoint return SUCCESS, parse mount point to letter or GUID, and update volume extension's mount point info
 
-// BSR-109
 #if 0
 NTSTATUS
 mvolUpdateMountPointInfoByExtension(PVOLUME_EXTENSION pvext)
@@ -575,7 +573,7 @@ mvolLogError(PDEVICE_OBJECT DeviceObject, ULONG UniqID, NTSTATUS ErrorCode, NTST
 		deviceNameLength = VolumeExtension->PhysicalDeviceNameLength;
 	}
 
-	// DW-1816 remove unnecessary allocate
+	// remove unnecessary allocate
 	len = sizeof(IO_ERROR_LOG_PACKET) + deviceNameLength + sizeof(WCHAR);
 	pLogEntry = (PIO_ERROR_LOG_PACKET) IoAllocateErrorLogEntry(mvolDriverObject, (UCHAR) len);
 	if (pLogEntry == NULL) {
@@ -594,7 +592,7 @@ mvolLogError(PDEVICE_OBJECT DeviceObject, ULONG UniqID, NTSTATUS ErrorCode, NTST
 
 	wp = (PWCHAR) ((PCHAR) pLogEntry + pLogEntry->StringOffset);
 
-	// DW-1816 wcsncpy() is divided into sizeof(WCHAR) because the third argument is the WCHAR count. Also, fill the rest of the area with null after copying
+	// wcsncpy() is divided into sizeof(WCHAR) because the third argument is the WCHAR count. Also, fill the rest of the area with null after copying
 	if (RootExtension != NULL) {
 		wcsncpy(wp, RootExtension->PhysicalDeviceName, deviceNameLength / sizeof(WCHAR));
 	}

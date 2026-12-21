@@ -73,10 +73,10 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject, IN PUNICODE_STRING RegistryPath)
     UNICODE_STRING      		nameUnicode, linkUnicode;
     ULONG				i;
 
-	// BSR-579 change location because it is used by log_consumer_thread()
+	// change location because it is used by log_consumer_thread()
 	KeInitializeMutex(&mvolMutex, 0);
 
-	// DW-1961 The frequency of the performance counter is fixed at system boot and is consistent across all processors. 
+	// The frequency of the performance counter is fixed at system boot and is consistent across all processors.
 	// Therefore, driver cache the frequency of the performance counter during initialization.
 	KeQueryPerformanceCounter(&g_frequency);
 
@@ -95,7 +95,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject, IN PUNICODE_STRING RegistryPath)
         DriverObject->MajorFunction[i] = mvolSendToNextDriver;
 
 
-	// BSR-511 call mvolSendToNextdriver in safe mode
+	// call mvolSendToNextdriver in safe mode
 	if (*InitSafeBootMode > 0) {
 		bsr_info(82, BSR_LC_DRIVER, NO_OBJECT, "Booted to safe mode %u", *InitSafeBootMode);
 	}
@@ -250,15 +250,13 @@ NTSTATUS _QueryVolumeNameRegistry(
 
 			if (((SIZE_T)pmuid->UniqueIdLength == RtlCompareMemory(pmuid->UniqueId, (PCHAR)valueInfo + valueInfo->DataOffset, pmuid->UniqueIdLength))) {
 				if (wcsstr(key, L"\\DosDevices\\")) {
-					// BSR-109
 					memset(pvext->MountPoint, 0, sizeof(pvext->MountPoint));
 					memcpy(pvext->MountPoint, L" :", 4);
 					pvext->MountPoint[0] = (WCHAR)toupper((CHAR)(*(key + wcslen(L"\\DosDevices\\"))));
-					// BSR-763 set minor value
+					// set minor value
 					pvext->Minor = (UCHAR)(pvext->MountPoint[0] - 'C');
 				}
 				else if (wcsstr(key, L"\\??\\Volume")) {	// registry's style
-					// BSR-109
 					memset(pvext->VolumeGuid, 0, sizeof(pvext->VolumeGuid));
 					memcpy(pvext->VolumeGuid, key, valueInfo->NameLength);
 				}
@@ -291,7 +289,7 @@ mvolAddDevice(IN PDRIVER_OBJECT DriverObject, IN PDEVICE_OBJECT PhysicalDeviceOb
     ULONG               deviceType = 0;
 	static volatile LONG      IsEngineStart = FALSE;
 
-	// BSR-511 failure handling in safe mode
+	// failure handling in safe mode
 	if (*InitSafeBootMode > 0) {
 		//1 :SAFEBOOT_MINIMAL
 		//2 :SAFEBOOT_NETWORK
@@ -349,7 +347,6 @@ mvolAddDevice(IN PDRIVER_OBJECT DriverObject, IN PDEVICE_OBJECT PhysicalDeviceOb
         IoDeleteDevice(AttachedDeviceObject);
         return STATUS_NO_SUCH_DEVICE;
 	}
-	// BSR-958
 	VolumeExtension->bPreviouslyResynced = TRUE;
 
 	IoInitializeRemoveLock(&VolumeExtension->RemoveLock, '00FS', 0, 0);
@@ -386,12 +383,12 @@ mvolAddDevice(IN PDRIVER_OBJECT DriverObject, IN PDEVICE_OBJECT PhysicalDeviceOb
         }
 #endif
         VolumeExtension->Active = TRUE;
-		// DW-1327 to block I/O by bsrlock.
+		// to block I/O by bsrlock.
 		SetBsrlockIoBlock(VolumeExtension, TRUE);
     }
 #endif
 
-	// DW-1109 create block device in add device routine, it won't be destroyed at least we put ref in remove device routine.
+	// create block device in add device routine, it won't be destroyed at least we put ref in remove device routine.
 	VolumeExtension->dev = create_bsr_block_device(VolumeExtension);
 
 	bsr_info(41, BSR_LC_VOLUME, NO_OBJECT,"VolumeExt(0x%p) Device(%ws) minor(%d) Active(%d) MountPoint(%ws) VolumeGUID(%ws)",
@@ -439,7 +436,7 @@ mvolSendToNextDriver(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 NTSTATUS
 mvolCreate(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 {
-#if 0 // DW-1380
+#if 0
     if (DeviceObject == mvolRootDeviceObject) {
         bsr_debug(99, BSR_LC_DRIVER, NO_OBJECT,"mvolRootDevice Request");
 
@@ -451,14 +448,14 @@ mvolCreate(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 #ifdef _WIN_MVFL
     if (VolumeExtension->Active) 
 	{
-		// DW-1300 get device and get reference.
+		// get device and get reference.
 		struct bsr_device *device = get_device_with_vol_ext(VolumeExtension, TRUE);
-		// DW-1300 prevent mounting volume when device went diskless.
+		// prevent mounting volume when device went diskless.
 		if (device && ((R_PRIMARY != device->resource->role[NOW]) || (device->resource->bPreDismountLock == TRUE) || device->disk_state[NOW] == D_DISKLESS))   // V9
 		{
 			//PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 			//bsr_debug(100, BSR_LC_DRIVER, NO_OBJECT,"DeviceObject(0x%x), MinorFunction(0x%x) STATUS_INVALID_DEVICE_REQUEST", DeviceObject, irpSp->MinorFunction);
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			kref_put(&device->kref, bsr_destroy_device);
 
 			Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
@@ -466,7 +463,7 @@ mvolCreate(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 
 			return STATUS_INVALID_DEVICE_REQUEST;
 		}
-		// DW-1300 put device reference count when no longer use.
+		// put device reference count when no longer use.
 		else if (device)
 			kref_put(&device->kref, bsr_destroy_device);
     }
@@ -479,7 +476,7 @@ mvolCreate(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 NTSTATUS
 mvolClose(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 {
-#if 0 // DW-1380
+#if 0
     if (DeviceObject == mvolRootDeviceObject) {
 		bsr_debug(101, BSR_LC_DRIVER, NO_OBJECT,"mvolRootDevice Request");
 
@@ -501,7 +498,7 @@ mvolShutdown(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 	bsr_cleanup_by_win_shutdown(VolumeExtension);
 
     return mvolSendToNextDriver(DeviceObject, Irp);
-    //status = mvolRunIrpSynchronous(DeviceObject, Irp); // DW-1146 disable cleaunup logic. for some case, hang occurred while shutdown
+    //status = mvolRunIrpSynchronous(DeviceObject, Irp); // disable cleaunup logic. for some case, hang occurred while shutdown
 	//return status;
 }
 
@@ -512,7 +509,7 @@ mvolFlush(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 	PVOLUME_EXTENSION VolumeExtension = DeviceObject->DeviceExtension;
 	 
 	if (g_mj_flush_buffers_filter && VolumeExtension->Active) {
-		// DW-1300 get device and get reference.
+		// get device and get reference.
 		struct bsr_device *device = get_device_with_vol_ext(VolumeExtension, TRUE);
         if (device) {
 #ifdef _WIN_MULTIVOL_THREAD
@@ -526,7 +523,7 @@ mvolFlush(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
                 &Irp->Tail.Overlay.ListEntry, &pThreadInfo->ListLock);
             IO_THREAD_SIG(pThreadInfo);
 #endif
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			kref_put(&device->kref, bsr_destroy_device);
 			return STATUS_PENDING;
         } else {
@@ -559,23 +556,22 @@ mvolSystemControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 
 #ifdef _WIN_MVFL
     if (VolumeExtension->Active) {
-		// DW-1300 get device and get reference.
+		// get device and get reference.
 		struct bsr_device *device = get_device_with_vol_ext(VolumeExtension, TRUE);
-		// DW-1300 prevent mounting volume when device is failed or below.
+		// prevent mounting volume when device is failed or below.
 		if (device && device->resource->bTempAllowMount == FALSE && ((R_PRIMARY != device->resource->role[NOW]) || (device->resource->bPreDismountLock == TRUE) || device->disk_state[NOW] <= D_FAILED))   // V9
 		{
 			//PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 			//bsr_debug(103, BSR_LC_DRIVER, NO_OBJECT,"DeviceObject(0x%x), MinorFunction(0x%x) STATUS_INVALID_DEVICE_REQUEST", DeviceObject, irpSp->MinorFunction);
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			kref_put(&device->kref, bsr_destroy_device);
 
-			// DW-1883
 			//Driver Verifier generates a BSOD if IRP_MJ_SYSTEM_CONTROL is not passed to the lower stack driver.
 			//Modify the minor function to be changed to a value that is not currently defined. It will probably return STATUS_NOT_SUPPORTED.
 			irpSp = IoGetCurrentIrpStackLocation(Irp);
 			irpSp->MinorFunction = 0xFF;
 		}
-		// DW-1300 put device reference count when no longer use.
+		// put device reference count when no longer use.
 		else if (device)
 			kref_put(&device->kref, bsr_destroy_device);
     }
@@ -603,24 +599,24 @@ mvolRead(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
     }
 
     if (VolumeExtension->Active) {
-		// DW-1300 get device and get reference.
+		// get device and get reference.
 		struct bsr_device *device = get_device_with_vol_ext(VolumeExtension, TRUE);
-		// DW-1363 prevent mounting volume when device is failed or below.
+		// prevent mounting volume when device is failed or below.
 		if (device && ((R_PRIMARY == device->resource->role[0]) && (device->resource->bPreDismountLock == FALSE) && device->disk_state[NOW] > D_FAILED || device->resource->bTempAllowMount == TRUE)) {
-			// BSR-687 aggregate I/O throughput and latency
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_STAT)) {
+			// aggregate I/O throughput and latency
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_STAT)) {
 				PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 				atomic_inc(&device->io_cnt[READ]);
 				atomic_add(irpSp->Parameters.Read.Length >> 10, &device->io_size[READ]);
 			}
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			kref_put(&device->kref, bsr_destroy_device);
             if (g_read_filter) {
                 goto async_read_filter;
             }
         }
         else {
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			if (device)
 				kref_put(&device->kref, bsr_destroy_device);
             goto invalid_device;
@@ -681,7 +677,7 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
     PVOLUME_EXTENSION VolumeExtension = DeviceObject->DeviceExtension;
 	ktime_t start_kt;
 
-	// BSR-764 delay write I/O occurrence
+	// delay write I/O occurrence
 	if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE0) 
 		force_delay(g_simul_perf.delay_time);
 	start_kt = ktime_get();
@@ -693,9 +689,9 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
     }
 
     if (VolumeExtension->Active) {
-		// DW-1300 get device and get reference.
+		// get device and get reference.
 		struct bsr_device *device = get_device_with_vol_ext(VolumeExtension, TRUE);
-		// DW-1363 prevent writing when device is failed or below.
+		// prevent writing when device is failed or below.
 		if (device && device->resource && (device->resource->role[NOW] == R_PRIMARY) && (device->resource->bPreSecondaryLock == FALSE) && (device->disk_state[NOW] > D_FAILED)) {
         	
 			PIO_STACK_LOCATION pisl = IoGetCurrentIrpStackLocation(Irp);
@@ -718,7 +714,7 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 					bsr_debug(107, BSR_LC_DRIVER, NO_OBJECT, "need to temporary bm write");
 				}				
 				
-				// DW-1300 put device reference count when no longer use.
+				// put device reference count when no longer use.
 				kref_put(&device->kref, bsr_destroy_device);
 				goto skip;
 			}
@@ -730,7 +726,7 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 #endif
 
 #ifdef _WIN_MULTIVOL_THREAD
-			// DW-1999 If the completion routine is called before status_pending is returned to the filesystem, the verifier causes a bugcheck.
+			// If the completion routine is called before status_pending is returned to the filesystem, the verifier causes a bugcheck.
 			// Therefore, change the calling position of IoMarkIrpPending to set it in advance.
 			IoMarkIrpPending(Irp);
 
@@ -738,8 +734,8 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			//1. If IRQL is greater than or equal to DISPATCH LEVEL, Queue write I/O.
 			//2. Otherwise, Directly call mvolwritedispatch
 			if(KeGetCurrentIrql() < DISPATCH_LEVEL) {
-				// BSR-687 aggregate I/O throughput and latency
-				if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_STAT)) {
+				// aggregate I/O throughput and latency
+				if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_STAT)) {
 					PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 					atomic_inc(&device->io_cnt[WRITE]);
 					atomic_add(irpSp->Parameters.Write.Length >> 10, &device->io_size[WRITE]);
@@ -754,8 +750,8 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
                 	return status;
             	}	
 			} else {
-				// BSR-687 aggregate I/O throughput and latency
-				if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_STAT)) {
+				// aggregate I/O throughput and latency
+				if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_STAT)) {
 					PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 					atomic_inc(&device->io_cnt[WRITE]);
 					atomic_add(irpSp->Parameters.Write.Length >> 10, &device->io_size[WRITE]);
@@ -773,16 +769,15 @@ mvolWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
             IO_THREAD_SIG(pThreadInfo);
 #endif
 
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			kref_put(&device->kref, bsr_destroy_device);
             return STATUS_PENDING;
         }
         else {
-			// DW-1300 put device reference count when no longer use.
+			// put device reference count when no longer use.
 			if (device)
 				kref_put(&device->kref, bsr_destroy_device);
 
-			// BSR-958 
 			if (VolumeExtension->bPreviouslyResynced) {
 				bsr_debug(109, BSR_LC_DRIVER, NO_OBJECT, "Upper driver WRITE vol(%ws) VolumeExtension->IrpCount(%d) STATUS_INVALID_DEVICE_REQUEST return Irp:%p Irp->Flags:%x",
 					VolumeExtension->MountPoint, VolumeExtension->IrpCount, Irp, Irp->Flags);
@@ -826,7 +821,7 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 
     irpSp = IoGetCurrentIrpStackLocation(Irp);
     switch (irpSp->Parameters.DeviceIoControl.IoControlCode) {
-		// BSR-109 updated mount information as soon as IOCTL_MOUNTDEV_LINK_CREATED, IOCTL_MOUNTDEV_LINK_DELETED control code is received
+		// updated mount information as soon as IOCTL_MOUNTDEV_LINK_CREATED, IOCTL_MOUNTDEV_LINK_DELETED control code is received
 		case IOCTL_MOUNTDEV_LINK_CREATED:
 		{
 			PMOUNTDEV_NAME name = (PMOUNTDEV_NAME)Irp->AssociatedIrp.SystemBuffer;
@@ -946,7 +941,6 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
             MVOL_IOCOMPLETE_REQ(Irp, status, size);
         }
 
-		// BSR-1066
 		case IOCTL_MVOL_TEMP_MOUNT_VOLUME:
 		{
 			ULONG size = 0;
@@ -981,7 +975,6 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			status = IOCTL_SetSimulDiskIoError(DeviceObject, Irp); // Simulate Disk I/O Error IOCTL Handler
             MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 		}
-		// BSR-764
 		case IOCTL_MVOL_SET_SIMUL_PERF_DEGR:
 		{
 			status = IOCTL_SetSimulPerfDegr(DeviceObject, Irp); // Simulate Performance Degradation Handler
@@ -997,41 +990,35 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			status = IOCTL_SetLogFileMaxCount(DeviceObject, Irp); // Set log file max count
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 		}
-		// BSR-649
 		case IOCTL_MVOL_SET_DEBUG_LOG_CATEGORY:
 		{
 			status = IOCTL_SetDebugLogCategory(DeviceObject, Irp); // Set debug log filter
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 		}
-		// BSR-1048
 		case IOCTL_MVOL_WRITE_LOG:
 		{
 			status = IOCTL_WriteLog(DeviceObject, Irp);
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 
 		}
-		// BSR-1072
 		case IOCTL_MVOL_BSR_PANIC:
 		{
 			status = IOCTL_Panic(DeviceObject, Irp);
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 
 		}
-		// BSR-1039
 		case IOCTL_MVOL_HOLD_STATE:
 		{
 			status = IOCTL_HoldState(DeviceObject, Irp);
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 
 		}
-		// BSR-1039
 		case IOCTL_MVOL_FAKE_AL_USED:
 		{
 			status = IOCTL_FakeALUsed(DeviceObject, Irp);
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 
 		}
-		// BSR-1444
 		case IOCTL_MVOL_RELEASE_READONLY:
 		{
 			status = IOCTL_ReleaseReadonly(DeviceObject, Irp);
@@ -1053,7 +1040,6 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			status = IOCTL_SetHandlerUse(DeviceObject, Irp); // Set handler_use value.
 			MVOL_IOCOMPLETE_REQ(Irp, status, 0);
 		}
-		// BSR-1060
 		case IOCTL_MVOL_SET_HANDLER_TIMEOUT:
 		{
 			status = IOCTL_SetHandleTimeout(DeviceObject, Irp);
@@ -1068,10 +1054,8 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 		}
 		case IOCTL_VOLUME_ONLINE:
 		{
-			// DW-1700
 			//Update the volume size when the disk is online.
 			//After the IOCTL_VOLUME_ONLINE command completes, you can get the size of the volume.
-			// DW-1917
 			LONGLONG size;
 			struct block_device *bdev = VolumeExtension->dev;
 
@@ -1080,7 +1064,7 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			if (bdev && bdev->bd_contains) {
 				size = get_targetdev_volsize(VolumeExtension);
 				bdev->bd_contains->d_size = size;
-				// DW-1917 max_hw_sectors value must be set.
+				// max_hw_sectors value must be set.
 				bdev->bd_disk->queue->max_hw_sectors = size ? (size >> 9) : BSR_MAX_BIO_SIZE;
 			}
 
@@ -1088,7 +1072,7 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			IoCompleteRequest(Irp, IO_NO_INCREMENT);
 			return status;
 		}
-		// BSR-37 debugfs porting
+		// debugfs porting
 		case IOCTL_MVOL_GET_DEBUG_INFO:
 		{
 			ULONG size = 0;
@@ -1102,19 +1086,16 @@ mvolDeviceControl(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
 			}
 			
 		}
-		// BSR-740
-		case IOCTL_MVOL_SET_BSRMON_RUN:
+		case IOCTL_MVOL_SET_STATS_MASK:
 		{
-			status = IOCTL_SetBsrmonRun(DeviceObject, Irp);
+			status = IOCTL_SetStatsMask(DeviceObject, Irp);
 			MVOL_IOCOMPLETE_REQ(Irp, status, sizeof(unsigned int));
 		}
-		// BSR-741
-		case IOCTL_MVOL_GET_BSRMON_RUN:
+		case IOCTL_MVOL_GET_STATS_MASK:
 		{
-			status = IOCTL_GetBsrmonRun(DeviceObject, Irp);
+			status = IOCTL_GetStatsMask(DeviceObject, Irp);
 			MVOL_IOCOMPLETE_REQ(Irp, status, sizeof(unsigned int));
 		}
-		// BSR-1112
 		case IOCTL_MVOL_LOG_PATH_CHANGED:
 		{
 			gLogBuf.path_changed = 1;

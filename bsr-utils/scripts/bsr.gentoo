@@ -32,10 +32,7 @@ if [ -f $DEFAULTFILE ]; then
   . $DEFAULTFILE
 fi
 
-# Just in case bsradm want to display any errors in the configuration
-# file, or we need to ask the user about registering this installation
-# at http://usage.bsr.org, we call bsradm here without any IO
-# redirection.
+# Check the configuration before starting resources.
 $BSRADM sh-nop
 
 function assure_module_is_loaded

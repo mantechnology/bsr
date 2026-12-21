@@ -89,7 +89,6 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 	
 #ifdef COMPAT_HAVE_BD_SUPER
 	if(bdev->bd_super) {
-		// BSR-1360
 		// journal log flush
 #ifdef COMPAT_FREEZE_BDEV_RETURNS_INT
         if(freeze_bdev(bdev)) {
@@ -112,7 +111,7 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 	} 
 #endif
 
-	// BSR-1552 obtain the device's mount pointer path and get a super block. If it's mounted but doesn't get the mount pointer path, it works as a full sync.
+	// obtain the device's mount pointer path and get a super block. If it's mounted but doesn't get the mount pointer path, it works as a full sync.
 	if(!freezed) {
 		int len = snprintf(NULL, 0, "bsradm minor-mount-path minor-%d", device->minor);
 		char *cmd = bsr_kmalloc(len + 1, GFP_KERNEL, '');
@@ -145,17 +144,17 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 						sb = p.dentry->d_inode->i_sb;
 #ifdef COMPAT_HAVE_FREEZE_SUPER
 						if(freeze_super(sb)) 
-#else
-	#ifdef COMPAT_FREEZE_SUPER_HAS_2_PARAMS
+#elif defined(COMPAT_FREEZE_SUPER_HAS_2_PARAMS)
 						if(freeze_super(sb, FREEZE_HOLDER_KERNEL)) 
-	#else
+#elif defined(COMPAT_FREEZE_SUPER_HAS_3_PARAMS)
+						if(freeze_super(sb, FREEZE_HOLDER_KERNEL, NULL))
+#else
 						bsr_warn(111, BSR_LC_VOLUME, device, "Freeze failed because the filesystem is mounted but does not support superblock freeze. %s", disk_name);
 						kfree(device->mount_path);
 						device->mount_path = NULL;
 						mutex_unlock(&device->resource->adm_mutex);
 						path_put(&p);
 						goto close;
-	#endif
 #endif
 						{
 							bsr_warn(106, BSR_LC_VOLUME, device, "Failed to freeze_super %s", disk_name);
@@ -176,9 +175,9 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 					} 
 				} else {
 					bsr_info(110, BSR_LC_VOLUME, device, "minor %d is not mounted.", device->minor);
-					// BSR-1549 if the filesystem is not mounted, it should operate with a full sync; exceptionally, 
+					// if the filesystem is not mounted, it should operate with a full sync; exceptionally,
 					//			if the file system check has already completed during the initial promotion, it should operate with a fast sync.
-					// BSR-1582 if the filesystem is not mounted and verify is not in progress, it should operate with a full sync.
+					// if the filesystem is not mounted and verify is not in progress, it should operate with a full sync.
 					if(!test_bit(UUID_WERE_INITIAL_BEFORE_PROMOTION, &device->flags) && !bsr_verify_in_progress(device)) {
 						kfree(device->mount_path);
 						device->mount_path = NULL;
@@ -200,7 +199,7 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 		}
 	}
 	
-	// BSR-1407 allocate as the superblock size of btrfs with the largest superblock size among ext, xfs, and btrfs supported.
+	// allocate as the superblock size of btrfs with the largest superblock size among ext, xfs, and btrfs supported.
 	super_block = bsr_kmalloc(BTRFS_SUPER_BLOCK_SIZE, GFP_ATOMIC|__GFP_NOWARN, '');
 	if(!read_ext_and_xfs_superblock(fd, super_block, BTRFS_SUPER_BLOCK_SIZE)) {
 		if(super_block) {
@@ -228,7 +227,6 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 		
 		bitmap_buf = read_xfs_bitmap(fd, xfs_sb);
 	} else {
-		// BSR-1407
 		struct btrfs_super_block *btrfs_sb = NULL;
 		
 		btrfs_sb = bsr_kmalloc(BTRFS_SUPER_BLOCK_SIZE, GFP_ATOMIC|__GFP_NOWARN, '');
@@ -238,7 +236,7 @@ PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * ptotal_block, ULONG
 			goto close;
 		}
 
-		// BSR-1407 get the latest superblock among superblocks
+		// get the latest superblock among superblocks
 		memset(super_block, 0, BTRFS_SUPER_BLOCK_SIZE);
 		memset(btrfs_sb, 0, BTRFS_SUPER_BLOCK_SIZE);
 		try_update_superblock(device, fd, btrfs_sb, (struct btrfs_super_block *)super_block, BTRFS_SUPER_BLOCK_OFFSET, "primary");
@@ -279,23 +277,27 @@ close:
 			thaw_super(sb);
 			path_put(&p);
 		}
-#else
-#ifdef COMPAT_FREEZE_SUPER_HAS_2_PARAMS
+#elif defined(COMPAT_FREEZE_SUPER_HAS_2_PARAMS)
 		else if(sb) {
 			thaw_super(sb, FREEZE_HOLDER_KERNEL);
 			path_put(&p);
 		}
-#endif
+#elif defined(COMPAT_FREEZE_SUPER_HAS_3_PARAMS)
+		else if(sb) {
+			thaw_super(sb, FREEZE_HOLDER_KERNEL, NULL);
+			path_put(&p);
+		}
 #endif
 #else 
 #ifdef COMPAT_HAVE_FREEZE_SUPER
 		thaw_super(sb);
 		path_put(&p);
-#else
-#ifdef COMPAT_FREEZE_SUPER_HAS_2_PARAMS
+#elif defined(COMPAT_FREEZE_SUPER_HAS_2_PARAMS)
 		thaw_super(sb, FREEZE_HOLDER_KERNEL);
 		path_put(&p);
-#endif
+#elif defined(COMPAT_FREEZE_SUPER_HAS_3_PARAMS)
+		thaw_super(sb, FREEZE_HOLDER_KERNEL, NULL);
+		path_put(&p);
 #endif
 #endif
 	}

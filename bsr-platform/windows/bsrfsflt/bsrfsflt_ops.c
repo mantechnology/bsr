@@ -23,7 +23,6 @@ UNICODE_STRING g_usSymlinkName;
 PCALLBACK_OBJECT g_pCallbackObj;
 PVOID g_pCallbackReg;
 
-// BSR-71
 int gBsrlockUse = 1; // default enabled
 
 NTSTATUS
@@ -395,7 +394,7 @@ Return Value:
 	return status;
 }
 
-// BSR-71 add bsrlock bypass setting for testing and debugging
+// add bsrlock bypass setting for testing and debugging
 NTSTATUS IOCTL_SetBsrlockUse(PIRP pIrp)
 {
 	PIO_STACK_LOCATION pIrpStack = IoGetCurrentIrpStackLocation(pIrp);
@@ -467,7 +466,6 @@ Return Value:
 
 			break;
 		}
-		// BSR-71
 		case IOCTL_SET_BSRLOCK_USE:
 		{
 			status = IOCTL_SetBsrlockUse(pIrp);

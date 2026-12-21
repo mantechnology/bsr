@@ -13,7 +13,7 @@ m4_include([m4/AX_CXX_COMPILE_STDXX.m4])
 m4_include([m4/AX_CXX_COMPILE_STDXX_11.m4])
 
 dnl What we are, our version, who to bug in case of problems
-AC_INIT(BSR, 1.7.13.2, [bsr@mantech.co.kr])
+AC_INIT(BSR, 1.7.16.0, [bsr@mantech.co.kr])
 
 dnl Sanitize $prefix. Autoconf does this by itself, but so late in the
 dnl generated configure script that the expansion does not occur until
@@ -51,8 +51,6 @@ WITH_XEN=no
 WITH_BASHCOMPLETION=yes
 WITH_NOARCH_SUBPACKAGES=no
 WITH_MANUAL=no
-WITH_BSRMON=yes
-WITH_BSRCON=yes
 
 AC_ARG_WITH([udev],
 	[AS_HELP_STRING([--with-udev],
@@ -160,17 +158,14 @@ case "$with_initscripttype" in
 esac
 AC_SUBST(initscripttype)
 
-AC_ARG_WITH([bsrmon],
-	[AS_HELP_STRING([--without-bsrmon],
-			[Do not include the BSR resource reporting utility])],
-	[WITH_BSRMON=$withval])
-AC_SUBST(WITH_BSRMON)
-
-AC_ARG_WITH([bsrcon],
-	[AS_HELP_STRING([--without-bsrcon],
-			[Do not include the bsrcon utility])],
-	[WITH_BSRCON=$withval])
-AC_SUBST(WITH_BSRCON)
+AC_ARG_WITH([bsrmon], [], [
+	AS_IF([test "x$withval" != xno],
+		[AC_MSG_ERROR([requested utility is unavailable in this source distribution])])
+])
+AC_ARG_WITH([bsrcon], [], [
+	AS_IF([test "x$withval" != xno],
+		[AC_MSG_ERROR([requested utility is unavailable in this source distribution])])
+])
 
 dnl Checks for programs
 AC_PROG_CC
@@ -234,7 +229,6 @@ BASH_COMPLETION_SUFFIX=""
 UDEV_RULE_SUFFIX=""
 RPM_DIST_TAG=""
 RPM_BUILDREQ_DEFAULT="gcc flex glibc-devel make"
-RPM_REQ_BSRMON=""
 RPM_SUBPACKAGE_NOARCH=""
 RPM_REQ_BASH_COMPLETION=""
 RPM_REQ_XEN=""
@@ -345,12 +339,6 @@ if test -z $SPECMODE; then
    AC_CONFIG_FILES(Makefile user/shared/Makefile user/v9/Makefile scripts/Makefile scripts/bsr.rules)
    if [[ $WITH_MANUAL == "yes" ]] ; then
       AC_CONFIG_FILES(documentation/v9/Makefile)
-   fi
-   if [[ $WITH_BSRMON == "yes" ]] ; then
-      AC_CONFIG_FILES(user/bsrmon/Makefile)
-   fi
-   if [[ $WITH_BSRCON == "yes" ]] ; then
-      AC_CONFIG_FILES(bsrcon/Makefile)
    fi
    
    AC_CONFIG_HEADERS(user/shared/config.h)

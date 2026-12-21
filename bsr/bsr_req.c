@@ -60,11 +60,11 @@ static struct bsr_request *bsr_req_new(struct bsr_device *device, struct bio *bi
 		return NULL;
     }
 
-	// DW-1925 improvement req-buf-size
+	// improvement req-buf-size
 	atomic_inc(&device->resource->req_write_cnt);
 
 #ifdef _WIN
-	// DW-776 (private bio's buffer is invalid when memory-overflow occured)
+	// (private bio's buffer is invalid when memory-overflow occured)
 	req->private_bio->bio_databuf = bio_src->bio_databuf;
 #endif
 
@@ -74,7 +74,6 @@ static struct bsr_request *bsr_req_new(struct bsr_device *device, struct bio *bi
 	req->device = device;
 	req->master_bio = bio_src;
 
-	// BSR-1116
 	req->bio_status.op = bio_op(req->master_bio);
 	req->bio_status.opf = req->master_bio->bi_opf;
 	req->bio_status.data_dir = bio_data_dir(req->master_bio);
@@ -139,7 +138,7 @@ void bsr_queue_peer_ack(struct bsr_resource *resource, struct bsr_request *req)
 		    connection->cstate[NOW] != C_CONNECTED ||
 		    !(req->rq_state[1 + node_id] & RQ_NET_SENT))
 			continue;
-		// BSR-827 fix bsr_req memory leak (kernel >= v5.4)
+		// fix bsr_req memory leak (kernel >= v5.4)
 		if (!kref_get_unless_zero(&req->kref))
 			refcount_set(&req->kref.refcount, 1); /* was 0, instead of kref_get() */
 		req->rq_state[1 + node_id] |= RQ_PEER_ACK;
@@ -153,11 +152,11 @@ void bsr_queue_peer_ack(struct bsr_resource *resource, struct bsr_request *req)
 
 	if (!queued) {
 		if (req->req_databuf) {
-			// DW-596 required to verify to free req_databuf at this point
+			// required to verify to free req_databuf at this point
 			bsr_free_accelbuf(req->device, req->req_databuf, req->bio_status.size);
 			req->req_databuf = NULL;
 		}
-		// DW-1925 improvement req-buf-size
+		// improvement req-buf-size
 		atomic_dec(&resource->req_write_cnt);
 		mempool_free(req, bsr_request_mempool);
 	}
@@ -225,7 +224,7 @@ void bsr_req_destroy(struct kref *kref)
 	device = req->device;
 	s = req->rq_state[0];
 	destroy_next = req->destroy_next;
-	if ((atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST)) && (s & RQ_WRITE)) {
+	if ((atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST)) && (s & RQ_WRITE)) {
 		spin_lock(&device->timing_lock); /* local irq already disabled */
 		device->reqs++;
 		ktime_aggregate_delta(device, req->start_kt, req_destroy_kt);
@@ -276,7 +275,7 @@ void bsr_req_destroy(struct kref *kref)
 #endif
 	
 	list_del_init(&req->tl_requests);
-	// BSR-1195 set req_last_barrier_acked to null when removing tl_requests
+	// set req_last_barrier_acked to null when removing tl_requests
 	for_each_peer_device(peer_device, device) {
 		if (peer_device->connection->req_last_barrier_acked == req)
 			peer_device->connection->req_last_barrier_acked = NULL;
@@ -308,7 +307,6 @@ void bsr_req_destroy(struct kref *kref)
 			struct bsr_peer_md *peer_md = device->ldev->md.peers;
 			ULONG_PTR bits = UINTPTR_MAX, mask = UINTPTR_MAX;
 			int node_id, max_node_id = device->resource->max_node_id;
-			// DW-1191
 			ULONG_PTR set_bits = 0;
 
 			for (node_id = 0; node_id <= max_node_id; node_id++) {
@@ -316,10 +314,9 @@ void bsr_req_destroy(struct kref *kref)
 
 				rq_state = req->rq_state[1 + node_id];
 				if ((rq_state & RQ_NET_OK) ||
-					// DW-2091 clear the peer index that sent out of sync (rq_state & RQ_NET_DONE && rq_state & RQ_OOS_NET_QUEUED).
-					// BSR-843 
+					// clear the peer index that sent out of sync (rq_state & RQ_NET_DONE && rq_state & RQ_OOS_NET_QUEUED).
 					(rq_state & RQ_OOS_NET_DONE)
-					// BSR-1021 exclude from the destination bitmap because it has not been connected before and has already set out of sync.
+					// exclude from the destination bitmap because it has not been connected before and has already set out of sync.
 					|| (rq_state & RQ_OOS_LOCAL_DONE)) {
 					int bitmap_index = peer_md[node_id].bitmap_index;
 
@@ -333,7 +330,7 @@ void bsr_req_destroy(struct kref *kref)
 				}
 			}
 
-			// DW-1191 this req needs to go into bitmap, and notify peer if possible.
+			// this req needs to go into bitmap, and notify peer if possible.
 			set_bits = bsr_set_sync(__FUNCTION__, device, req->i.sector, req->i.size, bits, mask);			
 			if (set_bits) {
 				for_each_peer_device(peer_device, device) {
@@ -342,11 +339,10 @@ void bsr_req_destroy(struct kref *kref)
 					if (test_bit(bitmap_index, &set_bits) &&
 						peer_device->connection->cstate[NOW] >= C_CONNECTED)
 					{
-						// DW-1191 sending out-of-sync isn't available since we need to acquire mutex to prepare command and caller acquired spin lock.
+						// sending out-of-sync isn't available since we need to acquire mutex to prepare command and caller acquired spin lock.
 						//		 queueing sending out-of-sync into connection ack sender here guarantees that oos will be sent before peer ack does.
 						struct bsr_oos_no_req* send_oos = NULL;
 
-						// BSR-934
 						if (peer_device->disk_state[NOW] != D_DISKLESS)
 							bsr_info(10, BSR_LC_REQUEST, peer_device, "Found disappeared out-of-sync, need to send new one(sector(%llu), size(%u))", (unsigned long long)req->i.sector, req->i.size);
 
@@ -395,7 +391,6 @@ void bsr_req_destroy(struct kref *kref)
 		}
 	}
 
-	// DW-1961
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY)) {
 		bsr_debug(3, BSR_LC_LATENCY, device, "req(%p) IO latency : in_act(%d) minor(%u) ds(%s) type(%s) sector(%llu) size(%u) prepare(%lldus) disk_io(%lldus) local_io(%lldus) total(%lldus) io_depth(%d)",
 			req, req->do_submit, device->minor, bsr_disk_str(device->disk_state[NOW]), "write", req->i.sector, req->i.size,
@@ -422,7 +417,7 @@ void bsr_req_destroy(struct kref *kref)
 					bsr_free_accelbuf(peer_ack_req->device, peer_ack_req->req_databuf, peer_ack_req->bio_status.size);
 					peer_ack_req->req_databuf = NULL;
 				}
-				// DW-1925 improvement req-buf-size
+				// improvement req-buf-size
 				atomic_dec(&resource->req_write_cnt);
 				mempool_free(peer_ack_req, bsr_request_mempool);
 				peer_ack_req = NULL;
@@ -440,7 +435,7 @@ void bsr_req_destroy(struct kref *kref)
 			bsr_free_accelbuf(req->device, req->req_databuf, req->bio_status.size);
 			req->req_databuf = NULL;
 		}
-		// DW-1925 improvement req-buf-size
+		// improvement req-buf-size
 		atomic_dec(&req->device->resource->req_write_cnt);
 		mempool_free(req, bsr_request_mempool);
 	}
@@ -486,7 +481,6 @@ bool start_new_tl_epoch(struct bsr_resource *resource)
 	return true;
 }
 
-// DW-1755
 int w_notify_io_error(struct bsr_work *w, int cancel)
 {
 	int ret = 0;
@@ -503,7 +497,6 @@ int w_notify_io_error(struct bsr_work *w, int cancel)
 	return ret;
 }
 
-// DW-676 
 int w_notify_updated_gi(struct bsr_work *w, int cancel)
 {
 	int ret = 0;
@@ -545,14 +538,13 @@ struct bio_and_error *m)
 
 	int rw = bio_data_dir(m->bio);
 
-	// BSR-658 get bi sector, size before bio free
+	// get bi sector, size before bio free
 	sector_t bi_sector = BSR_BIO_BI_SECTOR(m->bio);
 	int bi_size = BSR_BIO_BI_SIZE(m->bio);
 	struct io_pending_info *io_pending = NULL, *tmp = NULL;
 	unsigned long flags;
 
-	// BSR-1054
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_PENDING)) {
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_PENDING)) {
 		spin_lock_irqsave(&device->io_pending_list_lock, flags);
 		// calculate the latency as the first item in the list, otherwise just remove it.
 		// as long as the first item is still in the list, the latency continues to increase. This can be considered as IO pending.
@@ -579,10 +571,10 @@ struct bio_and_error *m)
 	ASSERT(m->bio->bi_end_io == NULL); //at this point, if bi_end_io_cb is not NULL, occurred to recusively call.(bio_endio -> bsr_request_endio -> complete_master_bio -> bio_endio)
 #else // _LIN
 	bsr_bio_endio(m->bio, m->error);
-	// BSR-764 delay master I/O completion
+	// delay master I/O completion
 	if(g_simul_perf.flag && (g_simul_perf.type == SIMUL_PERF_DELAY_TYPE1)) 
 		force_delay(g_simul_perf.delay_time);
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_COMPLETE)) {
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_COMPLETE)) {
 		atomic_inc(&device->master_complete_kt.cnt);
 		ktime_aggregate_delta(device, m->io_start_kt, master_complete_kt);
 	}
@@ -605,7 +597,7 @@ struct bio_and_error *m)
 			}
 #endif
 
-			// DW-1755 In the passthrough policy, 
+			// In the passthrough policy,
 			/* when a disk error occurs on the primary node,
 			* write out_of_sync for all nodes.
 			*/
@@ -619,7 +611,6 @@ struct bio_and_error *m)
 
 			bsr_md_set_flag(device, MDF_IO_ERROR);
 		}
-		// DW-1859
 		check_and_clear_io_error_in_primary(device);
 
 #ifdef _WIN
@@ -652,15 +643,14 @@ struct bio_and_error *m)
 			}
 #endif
 			IoCompleteRequest(master_bio->pMasterIrp, NT_SUCCESS(master_bio->pMasterIrp->IoStatus.Status) ? IO_DISK_INCREMENT : IO_NO_INCREMENT);
-			// BSR-764 delay master I/O completion
+			// delay master I/O completion
 			if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE1) 
 				force_delay(g_simul_perf.delay_time);
-			// BSR-687
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_COMPLETE)) {
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_COMPLETE)) {
 				atomic_inc(&device->master_complete_kt.cnt);
 				ktime_aggregate_delta(device, m->bio->io_start_kt, master_complete_kt);
 			}
-			// DW-1300 put reference when completing master irp.
+			// put reference when completing master irp.
 			kref_put(&device->kref, bsr_destroy_device);
 		}
 		else {
@@ -697,17 +687,16 @@ struct bio_and_error *m)
 				}
 
 				IoCompleteRequest(master_bio->pMasterIrp, NT_SUCCESS(master_bio->pMasterIrp->IoStatus.Status) ? IO_DISK_INCREMENT : IO_NO_INCREMENT);
-				// BSR-764 delay master I/O completion
+				// delay master I/O completion
 				if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE1) 
 					force_delay(g_simul_perf.delay_time);
-				// BSR-687
-				if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_COMPLETE)) {
+				if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_COMPLETE)) {
 					atomic_inc(&device->master_complete_kt.cnt);
 					ktime_aggregate_delta(device, m->bio->io_start_kt, master_complete_kt);
 				}
 
 				kfree(master_bio->splitInfo);
-				// DW-1300 put reference when completing master irp.
+				// put reference when completing master irp.
 				kref_put(&device->kref, bsr_destroy_device);
 			}
 		}
@@ -723,7 +712,7 @@ struct bio_and_error *m)
 		panic("complete_master_bio ERRROR! pMasterIrp is NULL");
 	}
 #endif
-	// BSR-1054 calculate io_pending_latency if bio is complete
+	// calculate io_pending_latency if bio is complete
 	if (io_pending) {
 		spin_lock_irqsave(&device->io_pending_list_lock, flags);
 		device->io_pending_latency = ktime_sub(ktime_get(), io_pending->io_start_kt);
@@ -788,7 +777,7 @@ void bsr_req_complete(struct bsr_request *req, struct bio_and_error *m)
 		if (!(ns & (RQ_NET_PENDING|RQ_NET_QUEUED)))
 			continue;
 
-		// BSR-843 The completion_ref must be independent of the presence or absence of an OOS transmission.
+		// The completion_ref must be independent of the presence or absence of an OOS transmission.
 		if (ns & (RQ_OOS_PENDING|RQ_OOS_NET_QUEUED|RQ_OOS_NET_DONE))
 			continue;
 
@@ -806,7 +795,7 @@ void bsr_req_complete(struct bsr_request *req, struct bio_and_error *m)
 		return;
 	}
 
-	// BSR-1116 add the following conditions because master_bio exists but writing may complete
+	// add the following conditions because master_bio exists but writing may complete
 	if (!req->i.completed && !req->master_bio) {
 		bsr_err(17, BSR_LC_REQUEST, device, "Failed to complete request(%p) due to logic bug, master block I/O is NULL.", req);
 		return;
@@ -821,7 +810,6 @@ void bsr_req_complete(struct bsr_request *req, struct bio_and_error *m)
 	 * and reset the transfer log epoch write_cnt.
 	 */
 
-	// BSR-1116
 	if (req->bio_status.data_dir == WRITE &&
 	    req->epoch == atomic_read(&device->resource->current_tle_nr))
 		start_new_tl_epoch(device->resource);
@@ -846,20 +834,16 @@ void bsr_req_complete(struct bsr_request *req, struct bio_and_error *m)
 	 * WRITE should have used all available paths already.
 	 */
 	if (!ok &&
-		// BSR-1116
 		req->bio_status.op == REQ_OP_READ &&
 		!(req->bio_status.op & REQ_RAHEAD) &&
 		!list_empty(&req->tl_requests))
 		req->rq_state[0] |= RQ_POSTPONED;
 	
 	if (!(req->rq_state[0] & RQ_POSTPONED)) {
-		// BSR-1116
 		if (!req->i.completed) {
-			// DW-1755 
 			// for the "passthrough" policy, all local errors are returned to the file system.
 			enum bsr_io_error_p eh = EP_PASSTHROUGH;
 
-			// DW-1837
 			//If the disk is detached, device-> ldev can be null.
 			if (device->ldev) {
 				rcu_read_lock();
@@ -874,7 +858,7 @@ void bsr_req_complete(struct bsr_request *req, struct bio_and_error *m)
 
 			m->bio = req->master_bio;
 #ifdef _LIN
-			if (atomic_read(&g_bsrmon_run))
+			if (atomic_read(&g_bsr_stats_mask))
 				m->io_start_kt = req->start_kt;
 #endif
 			/* We leave it in the tree, to be able to verify later
@@ -910,7 +894,7 @@ static int bsr_req_put_completion_ref(struct bsr_request *req, struct bio_and_er
 #endif
 	if (!atomic_sub_and_test(put, &req->completion_ref))
 	{
-		// BSR-1072 log output if req->completion_ref is negative
+		// log output if req->completion_ref is negative
 		if (atomic_read(&req->completion_ref) < 0) {
 			bsr_warn(32, BSR_LC_REQUEST, NO_OBJECT, "ASSERTION %p, req->completion_ref (%d) < 0", req, atomic_read(&req->completion_ref));
 		}
@@ -1058,13 +1042,10 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 	if (req->rq_state[0] == old_local && req->rq_state[idx] == old_net)
 		return;
 
-	// BSR-1021 
 	if (!(old_net & RQ_OOS_LOCAL_DONE) && (set & RQ_OOS_LOCAL_DONE)) {
-		// BSR-1170
 		atomic_inc_return64(&peer_device->local_writing);
 		bsr_set_out_of_sync(peer_device, req->i.sector, req->i.size);
 
-		// BSR-1304
 		if ((old_local & RQ_IN_AL_OOS) && (idx && (old_net & RQ_IN_AL_OOS)))
 			atomic_dec(&peer_device->al_oos_cnt);
 
@@ -1077,9 +1058,9 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 		atomic_inc(&req->completion_ref);
 
 	if (!(old_net & RQ_NET_PENDING) && (set & RQ_NET_PENDING)) {
-		// DW-2058 inc rq_pending_oos_cnt
+		// inc rq_pending_oos_cnt
 #ifdef SPLIT_REQUEST_RESYNC
-		// BSR-843 OOS send does not increase/decrease completion_ref
+		// OOS send does not increase/decrease completion_ref
 		if (!(old_net & RQ_OOS_PENDING) && (set & RQ_OOS_PENDING)) 
 			atomic_inc(&peer_device->rq_pending_oos_cnt);
 		else 
@@ -1089,10 +1070,9 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 	}
 
 	if (!(old_net & RQ_NET_QUEUED) && (set & RQ_NET_QUEUED)) {
-		// BSR-843 
 #ifdef SPLIT_REQUEST_RESYNC
 		if (!(old_net & RQ_OOS_NET_QUEUED) && (set & RQ_OOS_NET_QUEUED)) {
-			// BSR-843 increase ref so that request is not destroyed before sending OOS on a 1:2 or higher connection.
+			// increase ref so that request is not destroyed before sending OOS on a 1:2 or higher connection.
 			kref_get(&req->kref);
 		}  else
 #endif
@@ -1112,12 +1092,10 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 	if (!(old_net & RQ_NET_SENT) && (set & RQ_NET_SENT)) {
 		/* potentially already completed in the ack_receiver thread */
 		if (!(old_net & RQ_NET_DONE)) {
-			// BSR-839
 			add_ap_in_flight(req->i.size, peer_device->connection);
 			
 			set_if_null_req_not_net_done(peer_device, req);
 
-			// DW-1961
 			if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 				req->net_sent_ts[peer_device->node_id] = timestamp();
 		}
@@ -1149,7 +1127,7 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 		list_del_init(&req->req_pending_local);
 	}
 
-	// DW-1237 Local I/O has been completed, put request databuf ref. 
+	// Local I/O has been completed, put request databuf ref.
 	if (!(old_local & RQ_LOCAL_COMPLETED) && (set_local & RQ_LOCAL_COMPLETED)) {
 		struct bsr_peer_device *p;
 		if (0 == atomic_dec_return(&req->req_databuf_ref) && req->req_databuf) {
@@ -1158,9 +1136,8 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 		}
 
 		for_each_peer_device(p, device) {
-			// BSR-1170
 			if (req->rq_state[p->node_id + 1] & RQ_OOS_LOCAL_DONE) {
-				// BSR-1170 if the local write has completed since the bitmap transmission began, reconnect to induce resync.
+				// if the local write has completed since the bitmap transmission began, reconnect to induce resync.
 				if (((p->repl_state[NOW] != L_WF_BITMAP_S) && (p->repl_state[NOW] != L_AHEAD)) ||
 					((p->repl_state[NOW] == L_WF_BITMAP_S) && atomic_read(&p->start_sending_bitmap)) ||
 					((p->repl_state[NOW] == L_AHEAD) && atomic_read(&p->start_sending_bitmap))) {
@@ -1176,36 +1153,30 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 
 	if ((old_net & RQ_NET_PENDING) && (clear & RQ_NET_PENDING)) {
 		dec_ap_pending(peer_device);
-		// BSR-843
 #ifdef SPLIT_REQUEST_RESYNC
 		if (!((old_net & RQ_OOS_PENDING) && (clear & RQ_OOS_PENDING)))
 #endif
 			++c_put;
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 			ktime_get_accounting(req->acked_kt[peer_device->node_id]);
 		advance_conn_req_ack_pending(peer_device, req);
 	}
 
-	// BSR-1295 if it is cleared before transfer, decrease rq_pending_oos_cnt if RQ_OOS_PENDING is set. (ex. CONNECTION_LOST_WHILE_PENDING)
+	// if it is cleared before transfer, decrease rq_pending_oos_cnt if RQ_OOS_PENDING is set. (ex. CONNECTION_LOST_WHILE_PENDING)
 	if (clear & RQ_NET_OK) {
 		if ((old_net & RQ_OOS_PENDING) && (clear & RQ_OOS_PENDING))  {
 			atomic_dec(&peer_device->rq_pending_oos_cnt);
-			// BSR-1304
 			if ((old_local & RQ_IN_AL_OOS) && (idx && (old_net & RQ_IN_AL_OOS)))
 				atomic_dec(&peer_device->al_oos_cnt);
 		}
 	}
 
 	if ((old_net & RQ_NET_QUEUED) && (clear & RQ_NET_QUEUED)) {
-		// BSR-843
 #ifdef SPLIT_REQUEST_RESYNC
 		if ((old_net & RQ_OOS_NET_QUEUED) && (clear & RQ_OOS_NET_QUEUED)) {
-			// DW-2076 
 			atomic_dec(&peer_device->rq_pending_oos_cnt);
 			++k_put;
 
-			// BSR-1256
-			// BSR-1304
 			if ((old_local & RQ_IN_AL_OOS) && (idx && (old_net & RQ_IN_AL_OOS)))
 				atomic_dec(&peer_device->al_oos_cnt);
 		} else
@@ -1222,7 +1193,6 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 
 	if (!(old_net & RQ_NET_DONE) && (set & RQ_NET_DONE)) {
 #ifdef SPLIT_REQUEST_RESYNC
-		// BSR-842
 		if (peer_device && peer_device->connection->agreed_pro_version >= 115) {
 			if (!(old_net & RQ_OOS_NET_DONE) && (set & RQ_OOS_NET_DONE)) {
 				if (peer_device->repl_state[NOW] == L_SYNC_SOURCE &&  atomic_read(&peer_device->rq_pending_oos_cnt) == 0) {
@@ -1232,7 +1202,7 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 
 						INIT_LIST_HEAD(&send_oos->oos_list_head);
 						send_oos->sector = ID_OUT_OF_SYNC_FINISHED;
-						// BSR-1162 ID_OUT_OF_SYNC_FINISHED size set to 0
+						// ID_OUT_OF_SYNC_FINISHED size set to 0
 						send_oos->size = 0;
 						spin_lock_irqsave(&peer_device->send_oos_lock, flags);
 						list_add_tail(&send_oos->oos_list_head, &peer_device->send_oos_list);
@@ -1248,10 +1218,9 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 		}
 #endif
 		if (old_net & RQ_NET_SENT) {
-			// BSR-839
 			sub_ap_in_flight(req->i.size, peer_device->connection);
 
-			// DW-1961 Calculate and Log IO Latency
+			// Calculate and Log IO Latency
 			if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY)) {
 				req->net_done_ts[peer_device->node_id] = timestamp();
 				bsr_debug(4, BSR_LC_LATENCY, peer_device, "req(%p) NET latency : in_act(%d) node_id(%u) prpl(%s) type(%s) sector(%llu) size(%u) net(%lldus)",
@@ -1263,7 +1232,7 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 		if (old_net & RQ_EXP_BARR_ACK)
 			++k_put;
 
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 			ktime_get_accounting(req->net_done_kt[peer_device->node_id]);
 
 		/* in ahead/behind mode, or just in case,
@@ -1279,15 +1248,15 @@ static void mod_rq_state(struct bsr_request *req, struct bio_and_error *m,
 	if (k_put || c_put) {
 		/* Completion does it's own kref_put.  If we are going to
 		 * kref_sub below, we need req to be still around then. */
-		int at_least = k_put + !!c_put;
+		int min_refs = k_put + !!c_put;
 		int refcount = refcount_read(&req->kref.refcount);
 		
-		if (refcount < at_least)
+		if (refcount < min_refs)
 			bsr_err(18, BSR_LC_REQUEST, device,
             "request state modify Logic BUG. 0: state(%x -> %x), idx %d state(%x -> %x), refcount = %d, should be >= %d",
             old_local, req->rq_state[0],
             idx, old_net, req->rq_state[idx],
-            refcount, at_least);
+            refcount, min_refs);
 	}
 
 	/* If we made progress, retry conflicting peer requests, if any. */
@@ -1305,7 +1274,7 @@ static void bsr_report_io_error(struct bsr_device *device, struct bsr_request *r
 #ifdef COMPAT_HAVE_BDEVNAME
 	char b[BDEVNAME_SIZE];
 #endif
-	// DW-1755 Counts the error value only when it is a passthrough policy.
+	// Counts the error value only when it is a passthrough policy.
 	// Only the first error is logged.
 	bool write_log = true;
 
@@ -1605,7 +1574,6 @@ int __req_mod(struct bsr_request *req, enum bsr_req_event what,
 	case CONNECTION_LOST_WHILE_PENDING:
 		/* transfer log cleanup after connection loss */
 		mod_rq_state(req, m, peer_device,
-				// BSR-843
 				RQ_OOS_PENDING|RQ_NET_OK|RQ_NET_PENDING|RQ_COMPLETION_SUSP, RQ_NET_DONE);
 		break;
 
@@ -1700,7 +1668,6 @@ int __req_mod(struct bsr_request *req, enum bsr_req_event what,
 			mod_rq_state(req, m, peer_device, 0, RQ_NET_OK|RQ_NET_DONE);
 		break;
 
-		// BSR-1021
 	case OOS_SET_TO_LOCAL:
 		mod_rq_state(req, m, peer_device, 0, RQ_OOS_LOCAL_DONE);
 		break;
@@ -1725,7 +1692,7 @@ static bool bsr_may_do_local_read(struct bsr_device *device, sector_t sector, in
 
 	if (device->disk_state[NOW] == D_UP_TO_DATE)
 		return true;
-#ifdef _WIN // DW-643 FsctlLockVolume fail problem.
+#ifdef _WIN // FsctlLockVolume fail problem.
 	else if (device->disk_state[NOW] == D_OUTDATED)
 		return true;
 #endif
@@ -1771,7 +1738,6 @@ static bool remote_due_to_read_balancing(struct bsr_device *device,
 		// not support
 		return false;
 #else // _LIN
-// BSR-1095
 #ifdef COMPAT_HAVE_BDI_CONGESTED_FN
 #ifdef COMPAT_STRUCT_GENDISK_HAS_BACKING_DEV_INFO
 		return bdi_read_congested(device->ldev->backing_bdev->bd_disk->bdi);
@@ -1863,9 +1829,9 @@ static void __maybe_pull_ahead(struct bsr_device *device, struct bsr_connection 
 	on_congestion = nc ? nc->on_congestion : OC_BLOCK;
 	rcu_read_unlock();
 	if (on_congestion == OC_BLOCK ||
-		// BSR-1208 L_OFF does not send replication and resynchronization data, so it does not check pull ahead.
+		// L_OFF does not send replication and resynchronization data, so it does not check pull ahead.
 		peer_device->repl_state[NOW] == L_OFF ||
-		// DW-1204 peer is already disconnected, no pull ahead
+		// peer is already disconnected, no pull ahead
 		connection->cstate[NOW] < C_CONNECTED ||
 	    connection->agreed_pro_version < 96)
 		return;
@@ -1880,7 +1846,6 @@ static void __maybe_pull_ahead(struct bsr_device *device, struct bsr_connection 
 	if (!get_ldev_if_state(device, D_UP_TO_DATE))
 		return;
 
-	// DW-1817 
 	//To accurately check when to enter AHEAD mode, you should consider the size of the synchronization data in the send buffer.
 	total_in_flight = atomic_read64(&connection->ap_in_flight) + atomic_read64(&connection->rs_in_flight);
 
@@ -1891,7 +1856,7 @@ static void __maybe_pull_ahead(struct bsr_device *device, struct bsr_connection 
 		}
 	}
 
-	// BSR-839 implement congestion-highwater
+	// implement congestion-highwater
 	// congestion detection based on the number of in_flight data
 	if (nc->cong_highwater) {
 		unsigned int total_in_flight_cnt = atomic_read(&connection->ap_in_flight_cnt) + atomic_read(&connection->rs_in_flight_cnt);
@@ -1903,7 +1868,7 @@ static void __maybe_pull_ahead(struct bsr_device *device, struct bsr_connection 
 
 
 	if ((device->act_log->used + atomic_read(&g_fake_al_used)) >= nc->cong_extents) {
-		// BSR-1703 only enter Ahead if there's actual in-flight data to ensure future ACK events
+		// only enter Ahead if there's actual in-flight data to ensure future ACK events
 		if (total_in_flight > 0) {
 			bsr_info(13, BSR_LC_LRU, device, "Congestion-extents threshold reached");
 			congested = true;
@@ -1918,7 +1883,7 @@ static void __maybe_pull_ahead(struct bsr_device *device, struct bsr_connection 
 		start_new_tl_epoch(resource);
 		begin_state_change_locked(resource, CS_VERBOSE | CS_HARD);
 		if (on_congestion == OC_PULL_AHEAD) {
-			// BSR-1041 clear AHEAD_TO_SYNC_SOURCE that may have been set in the previous congestion before setting the congestion state.
+			// clear AHEAD_TO_SYNC_SOURCE that may have been set in the previous congestion before setting the congestion state.
 			if (peer_device->repl_state[NOW] == L_SYNC_SOURCE) 
 				clear_bit(AHEAD_TO_SYNC_SOURCE, &peer_device->flags);
 			__change_repl_state_and_auto_cstate(peer_device, L_AHEAD, __FUNCTION__);
@@ -1945,9 +1910,8 @@ bool bsr_should_do_remote(struct bsr_peer_device *peer_device, enum which_state 
 	enum bsr_repl_state repl_state = peer_device->repl_state[which];
 
 	return peer_disk_state == D_UP_TO_DATE ||	
-		// BSR-660
 		repl_state == L_STARTING_SYNC_S ||
-		// DW-1979 add bsr_should_do-remote() allowed state
+		// add bsr_should_do-remote() allowed state
 		repl_state == L_WF_BITMAP_S ||
 		(peer_disk_state == D_INCONSISTENT && (repl_state == L_ESTABLISHED || (repl_state >= L_WF_BITMAP_T && repl_state < L_AHEAD)));
 	/* Before proto 96 that was >= CONNECTED instead of >= L_WF_BITMAP_T.
@@ -1958,7 +1922,7 @@ bool bsr_should_do_remote(struct bsr_peer_device *peer_device, enum which_state 
 static bool bsr_should_send_out_of_sync(struct bsr_peer_device *peer_device)
 {
 	return peer_device->repl_state[NOW] == L_AHEAD;
-	// DW-2058 modify DW-1979 to remove the L_WF_BITMAPS_S condition
+	// Bitmap exchange alone does not put the peer in the ahead state.
 	// || peer_device->repl_state[NOW] == L_WF_BITMAP_S;
 	/* pdsk = D_INCONSISTENT as a consequence. Protocol 96 check not necessary
 	   since we enter state L_AHEAD only if proto >= 96 */
@@ -2037,14 +2001,14 @@ static int bsr_process_write_request(struct bsr_request *req, bool *all_prot_a)
 		send_oos = bsr_should_send_out_of_sync(peer_device);
 
 #ifdef _DEBUG_OOS
-		// DW-1153 Write log when process I/O
+		// Write log when process I/O
 		bsr_debug(6, BSR_LC_OUT_OF_SYNC, NO_OBJECT, "["OOS_TRACE_STRING"] pnode-id(%d), bitmap_index(%d) req(%p), remote(%d), send_oos(%d), sector(%lu ~ %lu)",
 			peer_device->node_id, peer_device->bitmap_index, req, remote, send_oos, req->i.sector, req->i.sector + (req->i.size / 512));
 #endif
 		if (!remote && !send_oos) {
-			// BSR-1021 unconnected nodes set out of sync for the request area.
-			// BSR-1046 set OOS only when peer_device->bitmap_index is set.
-			// BSR-1170 remove the connection status from the condition because OOS_SET_TO_LOCAL must be set even if it is connected but the replication status is L_OFF.
+			// unconnected nodes set out of sync for the request area.
+			// set OOS only when peer_device->bitmap_index is set.
+			// remove the connection status from the condition because OOS_SET_TO_LOCAL must be set even if it is connected but the replication status is L_OFF.
 			if (peer_device->bitmap_index != -1) 
 				_req_mod(req, OOS_SET_TO_LOCAL, peer_device);
 
@@ -2054,7 +2018,7 @@ static int bsr_process_write_request(struct bsr_request *req, bool *all_prot_a)
 		D_ASSERT(device, !(remote && send_oos));
 
 		if (remote &&
-			// BSR-1039 send OOS when setting AL OOS.
+			// send OOS when setting AL OOS.
 			!(req->rq_state[peer_device->node_id + 1] & RQ_IN_AL_OOS)) {
 			u32 prot;
 			rcu_read_lock();
@@ -2065,7 +2029,7 @@ static int bsr_process_write_request(struct bsr_request *req, bool *all_prot_a)
 				*all_prot_a = false;
 
 			++count;
-			// DW-1237 get request databuf ref to send data block.
+			// get request databuf ref to send data block.
 			atomic_inc(&req->req_databuf_ref);
 			_req_mod(req, TO_BE_SENT, peer_device);
 			if (!in_tree) {
@@ -2081,15 +2045,15 @@ static int bsr_process_write_request(struct bsr_request *req, bool *all_prot_a)
 			ULONG_PTR c = bsr_set_out_of_sync(peer_device, req->i.sector, req->i.size);
 
 			if (peer_device->connection->agreed_pro_version >= 113) {
-				// DW-2091 send all out of snyc regardless of redundancy.
+				// send all out of snyc regardless of redundancy.
 				// the downside is that if out of sync continues to occur in the same area, it will transmit more than before.
 				// out of sync is sent after the writing is complete and the consistency issues are resolved by separating old and new oos from synctarget to resync_pending.
 
-				// DW-2042 set QUEUE_FOR_SEND_OOS after completion of writing and send QUEUE_FOR_PENDING_OOS. For transmission, QUEUE_FOR_PENDING_OOS must be set before setting QUEUE_FOR_SEND_OOS.
+				// set QUEUE_FOR_SEND_OOS after completion of writing and send QUEUE_FOR_PENDING_OOS. For transmission, QUEUE_FOR_PENDING_OOS must be set before setting QUEUE_FOR_SEND_OOS.
 				_req_mod(req, QUEUE_FOR_PENDING_OOS, peer_device);
 			}
 			else {
-				// BSR-1039 send OOS to the node to be set up on AL OOS.
+				// send OOS to the node to be set up on AL OOS.
 				if (c || (req->rq_state[peer_device->node_id + 1] & RQ_IN_AL_OOS)) {
 					_req_mod(req, QUEUE_FOR_SEND_OOS, peer_device);
 				}
@@ -2142,7 +2106,7 @@ bsr_submit_req_private_bio(struct bsr_request *req)
 		} else if (bio_op(bio) == REQ_OP_DISCARD)
 			bsr_process_discard_or_zeroes_req(req, EE_TRIM);
 		else {
-			// DW-1961 Save timestamp for IO latency measuremen
+			// Save timestamp for IO latency measuremen
 			if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 				req->io_request_ts = timestamp();
 
@@ -2175,7 +2139,7 @@ static void bsr_queue_write(struct bsr_device *device, struct bsr_request *req)
 static void bsr_req_in_actlog(struct bsr_request *req)
 {
 	req->rq_state[0] |= RQ_IN_ACT_LOG;
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 		ktime_get_accounting(req->in_actlog_kt);
 }
 
@@ -2193,8 +2157,7 @@ bsr_request_prepare(struct bsr_device *device, struct bio *bio, ktime_t start_kt
 	/* allocate outside of all locks; */
 	req = bsr_req_new(device, bio);
 	if (!req) {
-		// BSR-1054
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_PENDING)) {
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_PENDING)) {
 			struct io_pending_info *io_pending, *tmp;
 			spin_lock_irq(&device->io_pending_list_lock);
 			list_for_each_entry_safe_ex(struct io_pending_info, io_pending, tmp, &device->io_pending_list, list) {
@@ -2214,7 +2177,7 @@ bsr_request_prepare(struct bsr_device *device, struct bio *bio, ktime_t start_kt
 		return ERR_PTR(-ENOMEM);
 	}
 
-	// DW-1961 Save timestamp for IO latency measuremen
+	// Save timestamp for IO latency measuremen
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		req->created_ts = timestamp();
 
@@ -2250,7 +2213,7 @@ bsr_request_prepare(struct bsr_device *device, struct bio *bio, ktime_t start_kt
 
 queue_for_submitter_thread:
 	req->do_submit = true;
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 		ktime_get_accounting(req->before_queue_kt);
 	bsr_queue_write(device, req);
 	return NULL;
@@ -2327,7 +2290,7 @@ static struct bsr_plug_cb* bsr_check_plugged(struct bsr_resource *resource)
 
 	bool new_plug_alloc = true;
 
-	// BSR-881 fix incorrect kmalloc memory usage collection
+	// fix incorrect kmalloc memory usage collection
 	if (current->plug) {		
 		list_for_each_entry(cb, &current->plug->cb_list, list)
 			if (cb->callback == bsr_unplug && cb->data == (void *)resource) {
@@ -2340,8 +2303,7 @@ static struct bsr_plug_cb* bsr_check_plugged(struct bsr_resource *resource)
 	if (cb) {
 		plug = container_of(cb, struct bsr_plug_cb, cb);
 
-		// BSR-875
-		if (new_plug_alloc) // BSR-881 not currently on the callback list
+		if (new_plug_alloc) // not currently on the callback list
 			atomic_add64(ksize(cb), &mem_usage.kmalloc);
 	}
 	else
@@ -2371,7 +2333,7 @@ static void * bsr_check_plugged(struct bsr_resource *resource) { return NULL; };
 static void bsr_update_plug(struct bsr_plug_cb *plug, struct bsr_request *req) { };
 #endif
 
-// BSR-838 calculate the resync ratio and wait if it is lower than the set ratio.
+// calculate the resync ratio and wait if it is lower than the set ratio.
 static void check_resync_ratio_and_wait(struct bsr_peer_device *peer_device)
 {
 	LONG_PTR repl_sended, resync_sended, resync_received, repl_ratio, resync_ratio;
@@ -2449,7 +2411,7 @@ bool overlapping_resync_write(struct bsr_connection *connection, struct bsr_peer
 	return rv;
 }
 
-// BSR-1160 verify that local write to the same region is in progress before reading the request data.
+// verify that local write to the same region is in progress before reading the request data.
 bool overlapping_local_write(struct bsr_device *device, struct bsr_peer_request *peer_req)
 {
 	struct bsr_request *req;
@@ -2467,7 +2429,6 @@ bool overlapping_local_write(struct bsr_device *device, struct bsr_peer_request 
 	return rv;
 }
 
-// BSR-1258
 bool overlapping_resync_in_progress(struct bsr_connection *connection, struct bsr_peer_request *peer_req)
 {
 	struct bsr_peer_request *req;
@@ -2501,7 +2462,7 @@ bool overlapping_resync_in_progress(struct bsr_connection *connection, struct bs
 	return rv;
 }
 
-// BSR-997 check whether the sector is within the ov progress range
+// check whether the sector is within the ov progress range
 static bool is_ov_in_progress(struct bsr_peer_device *peer_device, sector_t sst, sector_t est)
 {
 	sector_t s_ov_sector = (sector_t)atomic_read64(&peer_device->ov_reply_sector);
@@ -2545,7 +2506,7 @@ static void bsr_send_and_submit(struct bsr_device *device, struct bsr_request *r
 		}
 	}
 
-	// BSR-997 add sectors overlapping write request and ov progress range to ov_skip_sectors_list
+	// add sectors overlapping write request and ov progress range to ov_skip_sectors_list
 	if (rw == WRITE && req->i.size) {
 		for_each_peer_device(peer_device, device) {
 			if (peer_device->repl_state[NOW] == L_VERIFY_S) {
@@ -2557,13 +2518,13 @@ static void bsr_send_and_submit(struct bsr_device *device, struct bsr_request *r
 			}
 		}
 
-		// BSR-1145 allocate accelbuf only when it is less than or equal to the specified size.
+		// allocate accelbuf only when it is less than or equal to the specified size.
 		// the purpose of accelbuf is to improve the local write performance of small-sized writes.
-		// BSR-1646 Skip accelbuf allocation for operations without data (DISCARD, WRITE_ZEROES)
+		// Skip accelbuf allocation for operations without data (DISCARD, WRITE_ZEROES)
 		if (req->bio_status.op != REQ_OP_DISCARD
 			&& req->bio_status.op != REQ_OP_WRITE_ZEROES
 			&& req->i.size <= device->resource->res_opts.max_accelbuf_blk_size) {
-			// BSR-1280 ring adjust(accelbuf) can call vmalloc, so change the location of the call
+			// ring adjust(accelbuf) can call vmalloc, so change the location of the call
 			if (bsr_offset_ring_adjust(&device->accelbuf, device->resource->res_opts.accelbuf_size, "accelbuf"))
 				alloc_accelbuf = true;
 		}
@@ -2651,22 +2612,21 @@ static void bsr_send_and_submit(struct bsr_device *device, struct bsr_request *r
 		} else if (!bsr_process_write_request(req, &all_prot_a)) {
 			no_remote = true;
 		}
-		// BSR-1145 check the status of the connected node and allocate it. 
+		// check the status of the connected node and allocate it.
 		// accelbuf is only used when all connected nodes use asynchronous replication.
 		else if (all_prot_a
-			// BSR-1296 verify that the private_bio is valid.
+			// verify that the private_bio is valid.
 			&& req->private_bio) {
 			int size;
 			size = BSR_BIO_BI_SIZE(req->private_bio);
 
-			// BSR-1280
 			if (alloc_accelbuf) {
 				int total_size;
 				int offset;
 				int hsize = sizeof(struct bsr_offset_ring_header);
 
 				total_size = hsize + size;
-				// BSR-1116 buffering write data to improve local write performance for asynchronous replication
+				// buffering write data to improve local write performance for asynchronous replication
 				if (bsr_offset_ring_acquire(&device->accelbuf, &offset, total_size)) {
 					req->req_databuf = device->accelbuf.buf + offset + hsize;
 					atomic_add64(total_size, &device->accelbuf.used_size);
@@ -2698,7 +2658,7 @@ static void bsr_send_and_submit(struct bsr_device *device, struct bsr_request *r
 				}
 #endif
 #endif
-				// DW-1237 set request data buffer ref to 1 for local I/O.
+				// set request data buffer ref to 1 for local I/O.
 				atomic_inc(&req->req_databuf_ref);
 #ifdef _WIN
 				req->private_bio->bio_databuf = req->req_databuf;
@@ -2731,7 +2691,7 @@ static void bsr_send_and_submit(struct bsr_device *device, struct bsr_request *r
 	if (req->private_bio) {
 		/* needs to be marked within the same spinlock */
 		req->pre_submit_jif = jiffies;
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 			ktime_get_accounting(req->submit_kt);
 		list_add_tail(&req->req_pending_local,
 			&device->pending_completion[rw == WRITE]);
@@ -2766,7 +2726,7 @@ out:
 																									req->i.size, 
 																									(unsigned long long)BM_SECT_TO_BIT(req->i.sector),
 																									(unsigned long long)BM_SECT_TO_BIT(req->i.sector + (req->i.size >> 9)));
-		// BSR-764 delay bio Submit
+		// delay bio Submit
 		if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE3)
 			force_delay(g_simul_perf.delay_time);
 
@@ -2864,9 +2824,17 @@ static void __bsr_submit_peer_request(struct bsr_peer_request *peer_req)
 #ifdef SPLIT_REQUEST_RESYNC
 	long timeo;
 	bool retry = false;
-	 	
+#endif
+
+	/* Both submitter paths have acquired AL extents. Drop queue ownership
+	 * before overlap checks, whose failure paths may free the request. */
+	peer_req->flags |= EE_IN_ACTLOG;
+	atomic_dec(&peer_device->wait_for_actlog);
+	list_del_init(&peer_req->wait_for_actlog);
+
+#ifdef SPLIT_REQUEST_RESYNC
 resync_overlapping:
-	// BSR-1220 check that the same area(peer_req) is in the synchronization area where the write is in progress.
+	// check that the same area(peer_req) is in the synchronization area where the write is in progress.
 	timeo = EE_WAIT_TIMEOUT;
 	wait_event_timeout_ex(connection->ee_wait, !overlapping_resync_write(connection, peer_req), timeo, timeo);
 	if (!timeo) {
@@ -2874,7 +2842,7 @@ resync_overlapping:
 	 	bsr_cleanup_after_failed_submit_peer_request(peer_req);
 	} else {
 		mutex_lock(&device->submit_mutex);
-		// BSR-1220 check again after acquiring the lock
+		// check again after acquiring the lock
 		if (overlapping_resync_write(connection, peer_req)) {
 			mutex_unlock(&device->submit_mutex);
 			if (retry) {
@@ -2887,16 +2855,12 @@ resync_overlapping:
 		}
 #endif
 
-		peer_req->flags |= EE_IN_ACTLOG;
-		atomic_dec(&peer_req->peer_device->wait_for_actlog);
-		list_del_init(&peer_req->wait_for_actlog);
-
 		err = bsr_submit_peer_request(device, peer_req,
 			REQ_OP_WRITE, peer_req->op_flags, BSR_FAULT_DT_WR);
 
 #ifdef SPLIT_REQUEST_RESYNC
 		if (!err) {
-			// BSR-1220 sets "in sync" only when bitmap exchange is complete when receiving replication data.
+			// sets "in sync" only when bitmap exchange is complete when receiving replication data.
 			if (peer_req->bm_exchanged) {
 				struct bsr_peer_device *p;
 				enum bsr_repl_state repl_state = peer_device->repl_state[NOW];
@@ -2989,7 +2953,6 @@ static struct bsr_peer_request *wfa_next_peer_request(struct waiting_for_act_log
 
 extern atomic_t g_fake_al_used;
 
-// BSR-1039
 static int bsr_al_oos_io_nonblock(struct bsr_device* device, struct bsr_request *req)
 {
 	struct bsr_peer_device *peer_device;
@@ -2998,7 +2961,7 @@ static int bsr_al_oos_io_nonblock(struct bsr_device* device, struct bsr_request 
 	for_each_peer_device(peer_device, device) {
 		if (peer_device->connection->cstate[NOW] == C_CONNECTED) {
 			if (peer_device->connection->agreed_pro_version >= 116) {
-				// BSR-1256 if you are waiting to start resync in a congestion state, do not set RQ_IN_AL_OOS.
+				// if you are waiting to start resync in a congestion state, do not set RQ_IN_AL_OOS.
 				if ((peer_device->repl_state[NOW] == L_AHEAD) &&
 					!test_bit(AHEAD_TO_SYNC_SOURCE, &peer_device->flags)) {
 					mask |= NODE_MASK(peer_device->node_id);
@@ -3057,17 +3020,16 @@ static bool prepare_al_transaction_nonblock(struct bsr_device *device,
 
 	req = wfa_next_request(wfa);
 	while (req) {
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 			ktime_get_accounting(req->before_al_begin_io_kt);
 		
 		err = bsr_al_begin_io_nonblock(device, &req->i);
 		if (err == -ENOBUFS) {
-			// BSR-1039 set AL OOS because no AL is available in congestion.
+			// set AL OOS because no AL is available in congestion.
 			err = bsr_al_oos_io_nonblock(device, req);
 			if (!err) {
 				list_move_tail(&req->tl_requests, &wfa->requests.pending);
 				made_progress = true;
-				// BSR-1256
 				req = wfa_next_request(wfa);
 				continue;
 			}
@@ -3106,7 +3068,7 @@ static void send_and_submit_pending(struct bsr_device *device, struct waiting_fo
 		__bsr_submit_peer_request(pr);
 	}
 
-	// BSR-1315 set out_of_sync to peer_device where RQ_IN_AL_OOS is set.
+	// set out_of_sync to peer_device where RQ_IN_AL_OOS is set.
 	list_for_each_entry_safe_ex(struct bsr_request, req, tmp, &wfa->requests.pending, tl_requests) {
 		if (req->rq_state[0] & RQ_IN_AL_OOS) {
 			for_each_peer_device(peer_device, device) {
@@ -3118,12 +3080,10 @@ static void send_and_submit_pending(struct bsr_device *device, struct waiting_fo
 		}
 	}
 
-	// BSR-1315
 	if (mask) {
-		// BSR-1039 write the bitmap of node with AL OOS set in the meta.
+		// write the bitmap of node with AL OOS set in the meta.
 		for_each_peer_device(peer_device, device) {
 			if (mask & NODE_MASK(peer_device->node_id)) {
-				// BSR-1256
 				bsr_bm_lock(device, "send_and_submit_pending()", BM_LOCK_ALL);
 				bsr_bm_write(device, peer_device);
 				bsr_bm_unlock(device);
@@ -3148,7 +3108,7 @@ static void ensure_current_uuid(struct bsr_device *device)
 {
 	if (test_and_clear_bit(NEW_CUR_UUID, &device->flags)) {
 		bsr_info(35, BSR_LC_UUID, device, "clear the UUID creation flag with the current UUID verification and attempt to create a UUID");
-		// DW-2004 the function ensure_current_uuid() updates the uuid during replication, 
+		// the function ensure_current_uuid() updates the uuid during replication,
 		// so if uuid update is required in D_FAILED state, please update with other function.
 		if (device->disk_state[NOW] != D_FAILED) {
 			struct bsr_resource *resource = device->resource;
@@ -3181,7 +3141,7 @@ void do_submit(struct work_struct *ws)
 {
 	struct bsr_device *device = container_of(ws, struct bsr_device, submit.worker);
 	struct waiting_for_act_log wfa;
-	// DW-1780 retry the same request with al_timeout
+	// retry the same request with al_timeout
 	ULONG_PTR al_wait_count = 0;
 	LONGLONG ts = 0; 
 	wfa_init(&wfa);
@@ -3233,23 +3193,23 @@ void do_submit(struct work_struct *ws)
 				if(al_wait_count)
 					bsr_debug(29, BSR_LC_LRU, device, "al_wait retry count : %llu", (unsigned long long)al_wait_count);
 				al_wait_count = 0;
-				if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))
+				if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))
 					device->al_wait_retry_cnt = 0;
 				break;
 			}
 			al_wait_count += 1;
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT)) {
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT)) {
 				device->al_wait_retry_cnt++;
 				device->al_wait_retry_total++;
 				device->al_wait_retry_max = max(device->al_wait_retry_max, device->al_wait_retry_cnt);
 			}
 			
 #ifdef _LIN 
-			// DW-691 windows skipped 3d552f8 commit(linux bsr)
+			// windows skipped 3d552f8 commit(linux bsr)
 			bsr_kick_lo(device);
 #endif
 
-#ifdef _WIN // DW-1513, DW-1546, DW-1761 If al_wait event is not received during AL_WAIT_TIMEOUT, disconnect.
+#ifdef _WIN // If al_wait event is not received during AL_WAIT_TIMEOUT, disconnect.
 			if(!schedule(&device->al_wait, AL_WAIT_TIMEOUT, __FUNCTION__, __LINE__)) {
 #else // _LIN
 			if(!schedule_timeout(AL_WAIT_TIMEOUT)) {
@@ -3326,7 +3286,6 @@ void do_submit(struct work_struct *ws)
 
 		bsr_al_begin_io_commit(device);
 
-		// DW-1977
 		if (device->resource->role[NOW] == R_SECONDARY && ts != 0) {
 			ts = timestamp_elapse(__FUNCTION__, ts, timestamp());
 			if (ts > ((3 * 1000) * HZ)) {
@@ -3339,12 +3298,12 @@ void do_submit(struct work_struct *ws)
 		send_and_submit_pending(device, &wfa);
 	}
 #ifdef _LIN
-	// DW-691 windows skipped 3d552f8 commit(linux bsr)
+	// windows skipped 3d552f8 commit(linux bsr)
 	bsr_kick_lo(device);
 #endif
 }
 
-// BSR-723 add compat code for blk_queue_split
+// add compat code for blk_queue_split
 
 #ifndef COMPAT_HAVE_BLK_QUEUE_SPLIT_Q_BIO
 #if defined(COMPAT_HAVE_BLK_QUEUE_SPLIT_BIO)
@@ -3377,19 +3336,18 @@ MAKE_REQUEST_TYPE bsr_make_request(struct request_queue *q, struct bio *bio)
 	start_kt = ktime_get();
 #else // _LIN
 	const int rw = bio_data_dir(bio);
-	// BSR-620 If the meta-disk err, device->ldev can be null.
+	// If the meta-disk err, device->ldev can be null.
 	if (rw == READ && device->ldev) {
-		// BSR-746 modify to bypass after checking with get_ldev() when read io occurs
+		// modify to bypass after checking with get_ldev() when read io occurs
 		if (!get_ldev(device)) {
 			bsr_bio_endio(bio, -ENODEV);
 			MAKE_REQUEST_RETURN;
 		}
 
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_STAT)) {
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_STAT)) {
 			atomic_inc(&device->io_cnt[READ]);
 			atomic_add(BSR_BIO_BI_SIZE(bio) >> 10, &device->io_size[READ]);
 		}
-// BSR-458
 #ifdef READ_BYPASS_TO_BACKING_BDEV
 		bio_set_dev(bio, device->ldev->backing_bdev);
 		generic_make_request(bio);
@@ -3398,13 +3356,13 @@ MAKE_REQUEST_TYPE bsr_make_request(struct request_queue *q, struct bio *bio)
 #endif
 	}
 
-	// BSR-764 delay write I/O occurrence
+	// delay write I/O occurrence
 	if (g_simul_perf.flag && (g_simul_perf.type == SIMUL_PERF_DELAY_TYPE0)) 
 		force_delay(g_simul_perf.delay_time);
 
 	start_kt = ktime_get();
 
-	if ((atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_STAT)) && (rw == WRITE) && device->ldev) {
+	if ((atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_STAT)) && (rw == WRITE) && device->ldev) {
 		atomic_inc(&device->io_cnt[WRITE]);
 		atomic_add(BSR_BIO_BI_SIZE(bio) >> 10, &device->io_size[WRITE]);
 	}
@@ -3419,7 +3377,7 @@ MAKE_REQUEST_TYPE bsr_make_request(struct request_queue *q, struct bio *bio)
 #endif
 
 #ifdef _LIN
-	// BSR-730 prevent writing when device is failed or below.
+	// prevent writing when device is failed or below.
 	if (device->disk_state[NOW] <= D_FAILED) {
 		bsr_bio_endio(bio, -ENODEV);
 		MAKE_REQUEST_RETURN;
@@ -3434,20 +3392,19 @@ MAKE_REQUEST_TYPE bsr_make_request(struct request_queue *q, struct bio *bio)
  */
 
 #ifdef COMPAT_HAVE_BIO_SPLIT_TO_LIMITS
-	// BSR-1114 add compat code for bio_split_to_limits()
+	// add compat code for bio_split_to_limits()
 	bio = bio_split_to_limits(bio);
 	if (!bio) {
 		MAKE_REQUEST_RETURN;
 	}
 #else
-	// BSR-723
 	blk_queue_split(q, &bio);
 #endif
 #endif
 	start_jif = jiffies;
 
-	// BSR-1054 add bio to io_pending_list
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_PENDING)) {
+	// add bio to io_pending_list
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_PENDING)) {
 		struct io_pending_info* io_pending = bsr_kmalloc(sizeof(struct io_pending_info), GFP_ATOMIC|__GFP_NOWARN, 'BASB');
 		INIT_LIST_HEAD(&io_pending->list);
 		spin_lock_irq(&device->io_pending_list_lock);
@@ -3512,7 +3469,7 @@ static ULONG_PTR time_min_in_future(ULONG_PTR now,
 	t1 = time_after(now, t1) ? now : t1;
 	t2 = time_after(now, t2) ? now : t2;
 
-	// BSR-408 return the nearest future time
+	// return the nearest future time
 	if (t1 == now && t2 == now)
 		return now;
 	if (t1 == now)
@@ -3560,7 +3517,7 @@ static bool net_timeout_reached(struct bsr_request *net_req,
 			"We did not send a P_BARRIER for %ums > ko-count (%u) * timeout (%u * 0.1s); bsr kernel thread blocked?", msecs, ko_count, timeout);
 
 		if (atomic_read(&g_forced_kernel_panic)) {
-			// BSR-1072 depending on the call cycle of net_timeout_reached(), the condition can be satisfied after the set time.
+			// depending on the call cycle of net_timeout_reached(), the condition can be satisfied after the set time.
 			if (msecs > (unsigned int)SECONDS_TO_MILLISECONDS(atomic_read(&g_panic_occurrence_time))) {
 #ifdef _WIN
 				KeBugCheckEx(MANUALLY_INITIATED_CRASH1, (ULONG_PTR)connection->resource, (ULONG_PTR)connection, (ULONG_PTR)net_req, (ULONG_PTR)msecs);
@@ -3696,11 +3653,9 @@ void request_timer_fn(BSR_TIMER_FN_ARG)
 		}
 		rcu_read_unlock();
 
-		// BSR-975
 		if (!ent)
 			continue;
 
-		// BSR-1672
 		cur_rs = atomic_read64(&connection->rs_in_flight);
 		cur_ap = atomic_read64(&connection->ap_in_flight);
 
@@ -3754,7 +3709,7 @@ void request_timer_fn(BSR_TIMER_FN_ARG)
 				next_trigger_time, pre_send_jif + ent);
 		restart_timer = true;
 
-		// BSR-975 reschedule the request timer even if there are no pending req
+		// reschedule the request timer even if there are no pending req
 		/* evaluate the oldest peer request only in one timer! */
 		if (req && req->device != device)
 			req = NULL;

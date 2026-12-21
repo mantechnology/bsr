@@ -1,0 +1,114 @@
+#!/bin/bash
+# Oracle Linux UEK packaging. Keep the RHEL wrapper independent.
+# Use the distribution kmodtool for its UEK dependencies and removal lifecycle.
+set -euo pipefail
+
+# Builders may select an Oracle kmodtool outside the system RPM directory.
+kmodtool=${KMODTOOL:-/usr/lib/rpm/redhat/kmodtool}
+command_name=${1:-}
+
+fail()
+{
+    echo "BSR UEK kmodtool: $1" >&2
+    # RPM shell macros do not reliably propagate command exit status.
+    if [ "$command_name" = rpmtemplate ]; then
+        printf '%%{error:BSR UEK kmodtool: %s}\n' "$1"
+    fi
+    exit 1
+}
+
+if [ "$command_name" != rpmtemplate ]; then
+    exec "$kmodtool" "$@"
+fi
+if ! template=$("$kmodtool" "$@"); then
+    fail 'distribution kmodtool failed'
+fi
+
+post_check()
+{
+    cat <<'CHECK'
+# installation must make this package usable by the running kernel.
+if [ "${#modules[@]}" -eq 0 ]; then
+    echo "ERROR: no BSR UEK module was installed." >&2
+    exit 1
+fi
+# Avoid shell %% operators here: RPM expands the generated template again.
+_bsr_built_kernel=${modules[0]#/lib/modules/}
+_bsr_built_kernel=$(echo "$_bsr_built_kernel" | cut -d / -f 1)
+_bsr_base_version=$(echo "$_bsr_built_kernel" | cut -d - -f 1)
+_bsr_running_kernel=$(uname -r) || exit 1
+case "$_bsr_running_kernel" in
+    "${_bsr_base_version}-"*.el"${_bsr_built_kernel##*.el}") ;;
+    *)
+        echo "ERROR: running kernel $_bsr_running_kernel is outside the BSR UEK family $_bsr_built_kernel." >&2
+        exit 1
+        ;;
+esac
+if [ ! -x /usr/sbin/weak-modules ] && [ ! -x /sbin/weak-modules ] &&
+   [ "$_bsr_running_kernel" != "$_bsr_built_kernel" ]; then
+    echo "ERROR: weak-modules is required to use BSR on $_bsr_running_kernel (built for $_bsr_built_kernel)." >&2
+    exit 1
+fi
+/sbin/depmod -a "$_bsr_running_kernel" || exit 1
+_bsr_selected=$(/sbin/modinfo -k "$_bsr_running_kernel" -n bsr) || exit 1
+_bsr_selected=$(readlink -e "$_bsr_selected") || exit 1
+_bsr_found=no
+for _bsr_module in "${modules[@]}"; do
+    _bsr_module=$(readlink -e "$_bsr_module") || exit 1
+    if [ "$_bsr_selected" = "$_bsr_module" ]; then
+        _bsr_found=yes
+        break
+    fi
+done
+if [ "$_bsr_found" != yes ]; then
+    echo "ERROR: kernel $_bsr_running_kernel does not select the installed BSR UEK module. Check weak-updates and kernel ABI compatibility." >&2
+    exit 1
+fi
+CHECK
+}
+
+generate_template()
+{
+    local line in_post=0 post_count=0 postun_count=0 add_count=0 remove_count=0
+    while IFS= read -r line; do
+        if [[ "$line" == %* ]] && [ "$in_post" -eq 1 ]; then
+            post_check
+            in_post=0
+        fi
+        if [[ "$line" =~ ^%post[[:space:]] ]]; then
+            in_post=1
+            post_count=$((post_count + 1))
+        elif [[ "$line" =~ ^%postun[[:space:]] ]]; then
+            postun_count=$((postun_count + 1))
+        elif [[ "$line" =~ ^%description[[:space:]] ]]; then
+            # OL7 kmodtool omits the weak-modules prerequisite.
+            echo 'Requires(post,postun): kmod'
+            echo 'Requires(post): coreutils'
+        fi
+        case "$line" in
+            *'/weak-modules --add-modules'*)
+                [ "$in_post" -eq 1 ] || return 1
+                line=${line/--add-modules/--no-initramfs --add-modules}
+                line+=' || exit $?'
+                add_count=$((add_count + 1))
+                ;;
+            *'/weak-modules --remove-modules'*)
+                line=${line/--remove-modules/--no-initramfs --remove-modules}
+                line+=' || exit $?'
+                remove_count=$((remove_count + 1))
+                ;;
+        esac
+        # Oracle kmodtool otherwise misses compressed modules in both lists.
+        line=${line//"grep '\.ko$'"/"grep -E '\.ko(\.(gz|xz|zst))?$'"}
+        printf '%s\n' "$line"
+    done <<< "$template"
+    [ "$in_post" -eq 0 ] || post_check
+    [ "$post_count" -gt 0 ] && [ "$post_count" -eq "$add_count" ] &&
+        [ "$postun_count" -eq "$post_count" ] && [ "$postun_count" -eq "$remove_count" ]
+}
+
+# Buffer first: a changed distribution template must not produce a partial RPM.
+if ! generated=$(generate_template); then
+    fail 'unsupported distribution scriptlets (missing UEK add/remove hooks)'
+fi
+printf '%s\n' "$generated"

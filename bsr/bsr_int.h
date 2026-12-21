@@ -89,7 +89,9 @@
 # define __protected_by(x)
 # define __protected_read_by(x)
 # define __protected_write_by(x)
-# define __must_hold(x)
+# ifndef __must_hold
+#  define __must_hold(x)
+# endif
 #endif
 
 /* Compatibility for older kernels */
@@ -124,10 +126,8 @@ extern int two_phase_commit_fail;
 extern atomic_t g_handler_use;
 extern char usermode_helper[];
 
-// BSR-740
-extern atomic_t g_bsrmon_run;
+extern atomic_t g_bsr_stats_mask;
 
-// BSR-764
 extern SIMULATION_PERF_DEGR g_simul_perf;
 
 struct bsr_log_idx_ring_buffer_t  {
@@ -135,7 +135,7 @@ struct bsr_log_idx_ring_buffer_t  {
 	char b[LOGBUF_MAXCNT][MAX_BSRLOG_BUF + IDX_OPTION_LENGTH];
 	atomic_t64 missing_count;
 	spinlock_t lock;
-	int path_changed; // BSR-1112
+	int path_changed;
 };
 
 extern struct bsr_log_idx_ring_buffer_t  gLogBuf;
@@ -171,55 +171,49 @@ extern int log_consumer_thread(void *unused);
 
 #define ID_IN_SYNC      (4711ULL)
 #define ID_OUT_OF_SYNC  (4712ULL)
-#define ID_CSUM_SYNC_IO_ERROR		(4713ULL) // BSR-448 io-error of SyncTarget during checksum synchronization
-#define ID_OV_SKIPPED  (4714ULL) // BSR-1553
+#define ID_CSUM_SYNC_IO_ERROR		(4713ULL) // io-error of SyncTarget during checksum synchronization
+#define ID_OV_SKIPPED  (4714ULL)
 #ifdef _WIN
 #define ID_SYNCER (UINT64_MAX)
 #else // _LIN
 #define ID_SYNCER (-1ULL)
 #endif
 
-// BSR-842 when all out of snyc generated in L_AHEAD state is sended, the ID_OUT_OF_SYNC_FINISHED is sended.
+// when all out of snyc generated in L_AHEAD state is sended, the ID_OUT_OF_SYNC_FINISHED is sended.
 #define ID_OUT_OF_SYNC_FINISHED ID_SYNCER
 
-// DW-1601 Add define values for split peer request processing and already sync processing
+// Add define values for split peer request processing and already sync processing
 #define ID_SYNCER_SPLIT_DONE ID_SYNCER
 #define ID_SYNCER_SPLIT (ID_SYNCER - 1)
 
 #define UUID_NEW_BM_OFFSET ((u64)0x0001000000000000ULL)
 
-// DW-2124
 #define B_COMPLETE 0x01
 
-// DW-1927
 #define CONTROL_BUFF_SIZE	1024 * 5120
 
-// BSR-119
 #define OV_REQUEST_NUM_BLOCK 10
 
-// BSR-601
 #define OV_LIST_COUNT_LIMIT 5000
 
 struct bsr_device;
 struct bsr_connection;
 
-// BSR-577 Change to common method
+// Change to common method
 #ifdef _WIN
-// BSR-648
 extern void __printk(const char * func, int index, int level, int category, const char * format, ...);
 #else // _LIN
 extern void __printk(const char * func, int index, const char * level, int category, const char * format, ...);
 #endif 
 extern void WriteOOSTraceLog(int bitmap_index, ULONG_PTR startBit, ULONG_PTR endBit, ULONG_PTR bitsCount, unsigned int mode);
 
-// BSR-237
 #ifdef _WIN
 #define NO_OBJECT
 #else  // _LIN
 #define NO_OBJECT NULL
 
-#define KERN_OOS				"<8>"	/* DW-1153: debug-oos */
-#define KERN_LATENCY			"<9>"	/* DW-1961 feature log */
+#define KERN_OOS				"<8>"	/* debug-oos */
+#define KERN_LATENCY			"<9>"	/* feature log */
 #endif
 /* I want to be able to grep for "bsr $resource_name"
  * and get all relevant log lines. */
@@ -232,21 +226,21 @@ extern void WriteOOSTraceLog(int bitmap_index, ULONG_PTR startBit, ULONG_PTR end
              level, __r->name, __d->vnr, __d->minor, bsr_disk_str(__d->disk_state[NOW]), __d->flags, __VA_ARGS__);	\
     } while (0)
 
-// DW-1494 (peer_device)->uuid_flags has caused a problem with the 32-bit operating system and therefore removed
+// (peer_device)->uuid_flags has caused a problem with the 32-bit operating system and therefore removed
 #define __bsr_printk_peer_device(category, index, level, peer_device, fmt, ...)	\
     do {								\
         const struct bsr_device *__d;				\
         const struct bsr_connection *__c;			\
         const struct bsr_resource *__r;			\
         int __cn;					\
-        /*rcu_read_lock();		_WIN32 // DW-938	*/		\
+        /*rcu_read_lock();		_WIN32 */		\
         __d = (peer_device)->device;				\
         __c = (peer_device)->connection;			\
         __r = __d->resource;					\
         __cn = __c->peer_node_id;	\
         __printk(__FUNCTION__, index, level,  category, "<%d> bsr %s/%u minor %u pnode-id:%d, pdsk(%s), prpl(%s), pdvflag(0x%x): " fmt,		\
              level, __r->name, __d->vnr, __d->minor, __cn, bsr_disk_str((peer_device)->disk_state[NOW]), bsr_repl_str((peer_device)->repl_state[NOW]), (peer_device)->flags, __VA_ARGS__);\
-        /*rcu_read_unlock();	_WIN32 // DW-938	*/		\
+        /*rcu_read_unlock();	_WIN32 */		\
 	    } while (0)
 
 #define __bsr_printk_resource(category, index, level, resource, fmt, ...) \
@@ -254,13 +248,13 @@ extern void WriteOOSTraceLog(int bitmap_index, ULONG_PTR startBit, ULONG_PTR end
 
 #define __bsr_printk_connection(category, index, level, connection, fmt, ...) \
     do {	                    \
-        /*rcu_read_lock();	_WIN32 // DW-938 */ \
+        /*rcu_read_lock();	_WIN32 */ \
         __printk(__FUNCTION__, index, level,  category, "<%d> bsr %s pnode-id:%d, cs(%s), prole(%s), cflag(0x%x), scf(0x%x): " fmt, level, (connection)->resource->name,  \
         (connection)->peer_node_id, bsr_conn_str((connection)->cstate[NOW]), bsr_role_str((connection)->peer_role[NOW]), (connection)->flags,(connection)->resource->state_change_flags, __VA_ARGS__); \
-        /*rcu_read_unlock(); _WIN32 // DW-938 */ \
+        /*rcu_read_unlock(); _WIN32 */ \
 	    } while (0)
 
-// BSR-237 if object is empty (NO_OBJECT)
+// if object is empty (NO_OBJECT)
 #define __bsr_printk_(category, index, level, obj, fmt, ...) \
 	__printk(__FUNCTION__, index, level, category, "<%d> [0x%p] " fmt, level, KeGetCurrentThread(), __VA_ARGS__)
 
@@ -316,7 +310,6 @@ void bsr_printk_with_wrong_object_type(void);
 #define bsr_info      __noop
 #endif
 
-// BSR-648
 #define bsr_crit(index, category, obj, fmt, ...) \
 	bsr_printk(category, index, KERN_CRIT_NUM, obj, fmt, __VA_ARGS__)
 #define bsr_emerg(index, category, obj, fmt, ...) \
@@ -375,7 +368,7 @@ void bsr_printk_with_wrong_object_type(void);
 
 void bsr_printk_with_wrong_object_type(void);
 
-// BSR-237 if object is empty or undefined (NO_OBJECT)
+// if object is empty or undefined (NO_OBJECT)
 #define __bsr_printk(category, index, level, fmt, args...) \
 	__printk(__FUNCTION__, index, level, category, "<%c> bsr " fmt, level[1], ## args)
 
@@ -423,7 +416,6 @@ void bsr_printk_with_wrong_object_type(void);
 #define bsr_debug_rs(fmt, args...)
 #define bsr_debug_al(fmt, args...)
 
-// BSR-648
 #define bsr_emerg(index, category, obj, fmt, args...) \
 	bsr_printk(category, index, KERN_EMERG, obj, fmt, ## args)
 #define bsr_alert(index, category, obj, fmt, args...) \
@@ -474,7 +466,7 @@ void bsr_printk_with_wrong_object_type(void);
 		} while (false)
 #endif
 
-// DW-1918 add output at debug level
+// add output at debug level
 #define DEBUG_BUG_ON(_condition)	\
 do {	\
 		if (_condition) {\
@@ -483,17 +475,13 @@ do {	\
 				}	\
 } while (false)
 
-// BSR-577
 extern atomic_t g_eventlog_lv_min;
 extern atomic_t g_dbglog_lv_min;
 
-// BSR-579
 extern atomic_t g_log_file_max_count;
 
-// DW-1961
 extern atomic_t g_debug_output_category;
 
-// BSR-648
 static const char * const __log_category_names[] = {
 	[BSR_LC_VOLUME] = "VOLUME",
 	[BSR_LC_IO] = "I/O",
@@ -525,12 +513,12 @@ static const char * const __log_category_names[] = {
 };
 
 
-// BSR-649 Maximum index value being used for log values.
+// Maximum index value being used for log values.
 // As the index value used in the log increases, the same increase must be made.
 #define BSR_LC_VOLUME_MAX_INDEX 118
 #define BSR_LC_IO_MAX_INDEX 65
 #define BSR_LC_IO_ERROR_MAX_INDEX 11
-#define BSR_LC_BITMAP_MAX_INDEX 155
+#define BSR_LC_BITMAP_MAX_INDEX 156
 #define BSR_LC_LRU_MAX_INDEX 42
 #define BSR_LC_REQUEST_MAX_INDEX 39
 #define BSR_LC_PEER_REQUEST_MAX_INDEX 33
@@ -699,7 +687,7 @@ struct bm_xfer_ctx {
 	/* statistics; index: (h->command == P_BITMAP) */
 	unsigned packets[2];
 	unsigned bytes[2];
-	ULONG_PTR count;  // DW-1981
+	ULONG_PTR count;
 };
 
 extern void INFO_bm_xfer_stats(struct bsr_peer_device *, const char *, struct bm_xfer_ctx *);
@@ -765,14 +753,12 @@ struct bsr_work {
 	int (*cb)(struct bsr_work *, int cancel);
 };
 
-// DW-1755
 struct bsr_io_error_work {
 	struct bsr_work w;
 	struct bsr_device *device;
 	struct bsr_io_error *io_error;
 };
 
-// BSR-676
 struct bsr_updated_gi_work {
 	struct bsr_work w;
 	struct bsr_device *device;
@@ -823,7 +809,7 @@ extern int w_notify_updated_gi(struct bsr_work *w, int cancel);
 	((s64)(a) - (s64)(b) > 0))
 #endif
 
-// BSR-1116 save the state of bio and use it for reference after the write is complete.
+// save the state of bio and use it for reference after the write is complete.
 struct bsr_bio_status {
 	int opf;
 	int data_dir;
@@ -844,10 +830,10 @@ struct bsr_request {
 	struct bio *private_bio;
 
 	char* req_databuf;
-	// DW-1237 add request buffer reference count to free earlier when no longer need buf.
+	// add request buffer reference count to free earlier when no longer need buf.
 	atomic_t req_databuf_ref;
 
-	// BSR-1116 reference bio status after completion of writing.
+	// reference bio status after completion of writing.
 	struct bsr_bio_status bio_status;
 
 	struct bsr_interval i;
@@ -860,7 +846,7 @@ struct bsr_request {
 	 * and to "barrier_nr" in struct bsr_epoch (and various
 	 * comments/function parameters/local variable names).
 	 */
-	// BSR-231 Since the epoch(barrier_nr) value is copied and used as an int variable and an unsigned int variable,
+	// Since the epoch(barrier_nr) value is copied and used as an int variable and an unsigned int variable,
 	// there is a problem that the type conversion must be performed when comparing.Therefore it is unified to type int.
 	int epoch;
 
@@ -910,7 +896,6 @@ struct bsr_request {
 	ktime_t acked_kt[BSR_PEERS_MAX];
 	ktime_t net_done_kt[BSR_PEERS_MAX];
 
-	// DW-1961
 	bool	 do_submit;				// Whether do_submit logic passed
 	LONGLONG created_ts;			// req created
 	LONGLONG io_request_ts;			// Before delivering an io request to disk
@@ -966,7 +951,7 @@ struct bsr_request {
 };
 
 
-// DW-1191 out-of-sync information that doesn't rely on bsr request.
+// out-of-sync information that doesn't rely on bsr request.
 struct bsr_oos_no_req{
 	struct list_head oos_list_head;
 	sector_t sector;
@@ -1005,8 +990,8 @@ struct digest_info {
 };
 
 struct bsr_scope_bitmap_bit {
-	ULONG_PTR start; // DW-1601 start bitmap bit of split data 
-	ULONG_PTR end_next; // DW-1601 end next bitmap bit of split data  
+	ULONG_PTR start; // start bitmap bit of split data
+	ULONG_PTR end_next; // end next bitmap bit of split data
 };
 
 struct bsr_peer_request {
@@ -1022,16 +1007,20 @@ struct bsr_peer_request {
 	atomic_t pending_bios;
 	struct bsr_interval i;
 	ULONG_PTR flags; /* see comments on ee flag bits below */
-	// DW-1966 I/O error number
+	// I/O error number
 	int error;
 	union {
 		struct { /* regular peer_request */
 			struct bsr_epoch *epoch; /* for writes */
 			ULONG_PTR submit_jif;
 
-			// DW-1961
+#ifdef _LIN
+			/* Serialized with disconnect by resource->req_lock. */
+			bool local_write_done;
+			bool release_al_on_completion;
+#endif
 			bool	 do_submit;				// Whether do_submit logic passed
-			// BSR-1220 when receiving replication data, whether bitmap exchange is complete is set.
+			// when receiving replication data, whether bitmap exchange is complete is set.
 			bool	 bm_exchanged;
 			LONGLONG created_ts;			// req created
 			LONGLONG io_request_ts;			// Before delivering an io request to disk
@@ -1055,24 +1044,23 @@ struct bsr_peer_request {
 
 	struct {
 		struct bsr_scope_bitmap_bit sbb;
-		atomic_t *count;	// DW-1601 total split request (bitmap bit) 		        
-		atomic_t *unmarked_count;    // DW-1911 this is the count for the sector not written in the maked replication bit 
-		atomic_t *failed_unmarked; // DW-1911 true, if unmarked writing fails 
+		atomic_t *count;	// total split request (bitmap bit)
+		atomic_t *unmarked_count;    // this is the count for the sector not written in the maked replication bit
+		atomic_t *failed_unmarked; // true, if unmarked writing fails
 	};
 
 	
-	// BSR-764
 	/* peer request aggregation */
 	ktime_t start_kt;
 	ktime_t p_submit_kt;
 	ktime_t p_bio_endio_kt;
 	ktime_t p_destroy_kt;
 	
-	// BSR-1039 resync sequence passed to the syncsource node.
+	// resync sequence passed to the syncsource node.
 	int resync_seq;
 };
 
-// DW-1755 passthrough policy
+// passthrough policy
 // disk error structure to pass to events2
 struct bsr_io_error {
 	unsigned char	disk_type;
@@ -1145,20 +1133,16 @@ enum {
 	/* Hold reference in activity log */
 	__EE_IN_ACTLOG,
 
-	// DW-1601
 	/* this is/was a split request */
 	__EE_SPLIT_REQ,
 
-	// DW-1601
 	/* this is/was a last split request */
 	__EE_SPLIT_LAST_REQ,
 
-	// BSR-438
 	/* this is/was a inacitve request
 	* request not completed until connection is closed */
 	__EE_WAS_INACTIVE_REQ,
 
-	// BSR-438
 	/* this is/was a lost request
 	* Request not completed until connection is destroyed */
 	__EE_WAS_LOST_REQ,
@@ -1179,11 +1163,9 @@ enum {
 #define EE_APPLICATION				(1<<__EE_APPLICATION)				//LSB bit field:13
 #define EE_RS_THIN_REQ				(1<<__EE_RS_THIN_REQ)				//LSB bit field:14
 #define EE_IN_ACTLOG				(1<<__EE_IN_ACTLOG)					//LSB bit field:15
-// DW-1601
 #define EE_SPLIT_REQ			(1<<__EE_SPLIT_REQ)				//LSB bit field:16 
 #define EE_SPLIT_LAST_REQ		(1<<__EE_SPLIT_LAST_REQ)				//LSB bit field:17
 
-// BSR-438
 #define EE_WAS_INACTIVE_REQ			(1<<__EE_WAS_INACTIVE_REQ)			//LSB bit field:18
 #define EE_WAS_LOST_REQ				(1<<__EE_WAS_LOST_REQ)				//LSB bit field:19
 /* flag bits per device */
@@ -1201,7 +1183,7 @@ enum {
 	NEW_CUR_UUID,		/* Create new current UUID when thawing IO or issuing local IO */
 	__NEW_CUR_UUID,        /* Set NEW_CUR_UUID as soon as state change visible */
 	AL_SUSPENDED,		/* Activity logging is currently suspended. */
-	// DW-874 Since resync works per peer device and device flag is shared for all peers, it may get racy with more than one peer.
+	// Since resync works per peer device and device flag is shared for all peers, it may get racy with more than one peer.
 	// To support resync for more than one peer, this flag must be set as a peer device flag.
 	//AHEAD_TO_SYNC_SOURCE,   /* Ahead -> SyncSource queued */
 	UNREGISTERED,
@@ -1219,7 +1201,6 @@ enum {
 	HAVE_LDEV,
 	STABLE_RESYNC,		/* One peer_device finished the resync stable! */
 	READ_BALANCE_RR,
-	// BSR-904
 	UUID_WERE_INITIAL_BEFORE_PROMOTION,
 };
 
@@ -1231,7 +1212,7 @@ enum {
 				 * the peer, if it changed there as well. */
 	RS_START,		/* tell worker to start resync/OV */
 	RS_PROGRESS,		/* tell worker that resync made significant progress */
-	RS_PROGRESS_NOTIFY, /* BSR-1125 */
+	RS_PROGRESS_NOTIFY,
 	RS_DONE,		/* tell worker that resync is done */
 	B_RS_H_DONE,		/* Before resync handler done (already executed) */
 	DISCARD_MY_DATA,	/* discard_my_data flag per volume */
@@ -1243,29 +1224,25 @@ enum {
 	SEND_STATE_AFTER_AHEAD,
 	GOT_NEG_ACK,        /* got a neg_ack while primary, wait until peer_disk is lower than
                     D_UP_TO_DATE before becoming secondary! */
-	// DW-874 Moved from device flag. See device flag comment for detail.
+	// Moved from device flag. See device flag comment for detail.
 	AHEAD_TO_SYNC_SOURCE,   /* Ahead -> SyncSource queued */
 
-	// DW-955 add resync aborted flag to resume it later.
+	// add resync aborted flag to resume it later.
 	RESYNC_ABORTED,			/* Resync has been aborted due to unsyncable (peer)disk state, need to resume it when it goes syncable. */
 
-	UNSTABLE_TRIGGER_CP,	// DW-1341 Do Trigger when my stability is unstable for Crashed Primay wiered case
-	SEND_BITMAP_WORK_PENDING, // DW-1447 Do not queue send_bitmap() until the peer's repl_state changes to WFBitmapT. Used when invalidate-remote/invalidate.
+	UNSTABLE_TRIGGER_CP,	// Do Trigger when my stability is unstable for Crashed Primay wiered case
+	SEND_BITMAP_WORK_PENDING, // Do not queue send_bitmap() until the peer's repl_state changes to WFBitmapT. Used when invalidate-remote/invalidate.
 
-	// DW-1598
 	CONNECTION_ALREADY_FREED,
 	
-	// DW-1799 use for disk size comparison and setup.
+	// use for disk size comparison and setup.
 	INITIAL_SIZE_RECEIVED,
 
-	// BSR-118
 	OV_FAST_BM_SET_PENDING,
 
-	// BSR-52
 	USE_CURRENT_OOS_FOR_SYNC,
 	NO_RESYNC_HANDLER,
 
-	// BSR-1019
 	UUID_DELAY_SEND,
 };
 
@@ -1307,7 +1284,7 @@ enum bm_flag {
 	BM_LOCK_ALL = BM_LOCK_TEST | BM_LOCK_SET | BM_LOCK_CLEAR | BM_LOCK_BULK,
 
 	BM_LOCK_SINGLE_SLOT = 0x10,
-	// DW-1979 used to avoid printing unnecessary FIXME logs by modifying issues (send, receive bitmap)
+	// Suppress redundant warnings during bitmap exchange.
 	BM_LOCK_POINTLESS = 0x20,
 };
 
@@ -1387,12 +1364,11 @@ struct bsr_md {
 };
 
 struct bsr_backing_dev {
-	// BSR-1360
 #ifdef COMPAT_HAVE_BLKDEV_HANDLE
 	struct bdev_handle *backing_bdev_handle;
 	struct bdev_handle *md_bdev_handle;
 #endif
-	// BSR-1452 added variables to support bdev over file
+	// added variables to support bdev over file
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	struct file *backing_bdev_file;
 	struct file *md_bdev_file;
@@ -1409,7 +1385,6 @@ struct bsr_md_io {
 	ULONG_PTR start_jif;	/* last call to bsr_md_get_buffer */
 	ULONG_PTR submit_jif;	/* last _bsr_md_sync_page_io() submit */
 
-	// DW-1961
 	LONGLONG prepare_ts;	// prepare md io request
 	LONGLONG io_request_ts;		// before requesting md io to disk
 	LONGLONG io_complete_ts;		// receive md io complete
@@ -1465,11 +1440,9 @@ enum {
 	RECONNECT,
 	CONN_DISCARD_MY_DATA,
 	SEND_STATE_AFTER_AHEAD_C,
-	// DW-2035 set only when command down is in role secondary
+	// set only when command down is in role secondary
 	DISCONN_NO_WAIT_RESYNC,
-	// BSR-863
 	GOT_UUID_ACK,
-	// BSR-894
 	PRIMARY_DISCONNECT_EXPECTED,
 };
 
@@ -1485,7 +1458,7 @@ enum {
 	NEGOTIATION_RESULT_TOUCHED,
 	TWOPC_ABORT_LOCAL,
 	TWOPC_EXECUTED,         /* Commited or aborted */
-	// BSR-937 fix avoid state change races between change_cluster_wide_state() and w_after_state_change()
+	// fix avoid state change races between change_cluster_wide_state() and w_after_state_change()
 	STATE_WORK_PENDING,		
 	DEVICE_WORK_PENDING,	/* tell worker that some device has pending work */
 	PEER_DEVICE_WORK_PENDING,/* tell worker that some peer_device has pending work */
@@ -1534,13 +1507,11 @@ struct bsr_thread_timing_details
 };
 #define BSR_THREAD_DETAILS_HIST	16
 
-// BSR-1116
 #ifdef _WIN
 #define BSR_STREAM_SEND_BUFFER_SIZE MAX_SPILT_BLOCK_SZ + PAGE_SIZE
 #endif
 
 struct bsr_send_buffer {
-// BSR-1116
 #ifdef _WIN
 	void *buffer;
 #else
@@ -1604,14 +1575,15 @@ struct bsr_resource {
 	struct idr devices;		/* volume number to device mapping */
 	struct list_head connections;
 	struct list_head resources;
+	spinlock_t res_opts_lock;	/* serialize option snapshots with updates */
 	struct res_opts res_opts;
 	struct node_opts node_opts;
 	unsigned int max_node_id;
 	struct mutex conf_update;	/* for ready-copy-update of net_conf and disk_conf
 					   and devices, connection and peer_devices lists */
 	struct mutex adm_mutex;		/* mutex to serialize administrative requests */
-	struct mutex vol_ctl_mutex;	// DW-1317 chaning role involves the volume for device is (dis)mounted, use this when the role change needs to be waited. 
-	atomic_t will_be_used_vol_ctl_mutex; // BSR-1064 variable to prevent vol_ctl_mutex deadlocks. if there is a function in the job queue that uses vol_ctl_mutex, it increases, and if you use vol_ctl_mutex in subsequent functions, it decreases.
+	struct mutex vol_ctl_mutex;	// chaning role involves the volume for device is (dis)mounted, use this when the role change needs to be waited.
+	atomic_t will_be_used_vol_ctl_mutex; // variable to prevent vol_ctl_mutex deadlocks. if there is a function in the job queue that uses vol_ctl_mutex, it increases, and if you use vol_ctl_mutex in subsequent functions, it decreases.
 	spinlock_t req_lock;
 	u64 dagtag_sector;		/* Protected by req_lock.
 					 * See also dagtag_sector in
@@ -1629,7 +1601,6 @@ struct bsr_resource {
 
 	struct semaphore state_sem;
 	wait_queue_head_t state_wait;  /* upon each state change. */
-	// BSR-937
 	wait_queue_head_t state_work_wait;
 	enum chg_state_flags state_change_flags;
 	const char **state_change_err_str;
@@ -1641,8 +1612,7 @@ struct bsr_resource {
 	struct twopc_reply twopc_reply;
 	struct timer_list twopc_timer;
 	struct bsr_work twopc_work;
-	// DW-1204 twopc is for disconnecting.
-	// BSR-1369
+	// twopc is for disconnecting.
 	bool twopc_prepare_disconnecting;
 	wait_queue_head_t twopc_wait;
 	struct twopc_resize {
@@ -1688,16 +1658,16 @@ struct bsr_resource {
 	wait_queue_head_t resync_reply_wait;
 #ifdef _WIN
 	bool bPreSecondaryLock;
-	bool bPreDismountLock; // DW-1286
+	bool bPreDismountLock;
 #endif
-	bool bTempAllowMount;  // DW-1317
-	bool breqbuf_overflow_alarm; // DW-1539
+	bool bTempAllowMount;
+	bool breqbuf_overflow_alarm;
 #ifdef _WIN_MULTIVOL_THREAD
 	MVOL_THREAD			WorkThreadInfo;
 #endif
-	struct issue_flush_context ctx_flush; // DW-1895
+	struct issue_flush_context ctx_flush;
 
-	atomic_t req_write_cnt;			// DW-1925
+	atomic_t req_write_cnt;
 };
 
 struct bsr_connection {
@@ -1720,12 +1690,10 @@ struct bsr_connection {
 	bool susp_fen[2];		/* IO suspended because fence peer handler runs */
 	ULONG_PTR flags;
 
-	// DW-1977
 	enum bsr_packet last_send_packet;
 
 	enum bsr_fencing_policy fencing_policy;
 	wait_queue_head_t ping_wait;	/* Woken upon reception of a ping, and a state change */
-	// BSR-863
 	wait_queue_head_t uuid_wait;	
 
 	struct bsr_send_buffer send_buffer[2];
@@ -1738,11 +1706,11 @@ struct bsr_connection {
 	atomic_t64 ap_in_flight; /* App bytes in flight (waiting for ack) */
 	atomic_t64 rs_in_flight; /* resync-data bytes in flight*/
 
-	// BSR-839 implement congestion-highwater
+	// implement congestion-highwater
 	atomic_t ap_in_flight_cnt; /* App cnt in flight (waiting for ack) */
 	atomic_t rs_in_flight_cnt; /* resync-data cnt in flight*/
 
-	// BSR-1672 in_flight timeout check for stuck detection
+	// in_flight timeout check for stuck detection
 	ULONG_PTR in_flight_last_ap_change;
 	ULONG_PTR in_flight_last_rs_change;
 
@@ -1764,7 +1732,7 @@ struct bsr_connection {
 
 	ULONG_PTR last_reconnect_jif;
 
-	// BSR-892 saves the error that occurred during the connection and outputs it as a result of the status command.
+	// saves the error that occurred during the connection and outputs it as a result of the status command.
 	enum bsr_conn_error last_error;
 #ifdef _LIN
 	/* empty member on older kernels without blk_start_plug() */
@@ -1785,12 +1753,12 @@ struct bsr_connection {
 	struct list_head net_ee;    /* zero-copy network send in progress */
 	struct list_head done_ee;   /* need to send P_WRITE_ACK */
 
-	// BSR-930 linux does not use inactive_ee, but only windows.
+	// linux does not use inactive_ee, but only windows.
 #ifdef _WIN 
-	struct list_head inactive_ee;	// DW-1696 List of active_ee, sync_ee not processed at the end of the connection
-	atomic_t inacitve_ee_cnt; // BSR-438 inactive_ee count not completed until connection destroy
+	struct list_head inactive_ee;	// List of active_ee, sync_ee not processed at the end of the connection
+	atomic_t inacitve_ee_cnt; // inactive_ee count not completed until connection destroy
 #endif
-	struct list_head unacked_peer_requests; // BSR-1036 List of unacked peer_reqeust at connection termination
+	struct list_head unacked_peer_requests; // List of unacked peer_reqeust at connection termination
 
 	atomic_t done_ee_cnt;
 	struct work_struct send_acks_work;
@@ -1848,7 +1816,7 @@ struct bsr_connection {
 	 * protected by resource->req_lock */
 	struct bsr_request *req_ack_pending;
 	struct bsr_request *req_not_net_done;
-	struct bsr_request *req_last_barrier_acked; // BSR-1195 last req set to BARRIER_ACKED
+	struct bsr_request *req_last_barrier_acked; // last req set to BARRIER_ACKED
 
 	unsigned int s_cb_nr; /* keeps counting up */
 	unsigned int r_cb_nr; /* keeps counting up */
@@ -1891,7 +1859,6 @@ enum bsr_neighbor {
 	NEXT_HIGHER
 };
 
-// BSR-450
 #ifdef _LIN
 typedef struct bitmap_buffer {
     long long int BitmapSize;
@@ -1900,13 +1867,11 @@ typedef struct bitmap_buffer {
 } VOLUME_BITMAP_BUFFER, *PVOLUME_BITMAP_BUFFER;
 #endif
 
-// BSR-118
 struct ov_work {
 	struct bsr_work w;
 	struct completion done;
 };
 
-// BSR-52
 struct ov_oos_info {
 	struct list_head list;
 	/* Start sector of out of sync range (to merge printk reporting). */
@@ -1923,7 +1888,6 @@ struct ov_skipped_info {
 	sector_t ov_skipped_size;
 };
 
-// BSR-687
 struct timing_stat {
 	ktime_t last_val;
 	ktime_t total_val;
@@ -1937,7 +1901,7 @@ struct bsr_peer_device {
 	struct bsr_device *device;
 	struct bsr_connection *connection;
 
-	// DW-1191 out-of-sync list and work that will be queued to send.
+	// out-of-sync list and work that will be queued to send.
 	struct list_head send_oos_list;
 	struct work_struct send_oos_work;
 	spinlock_t send_oos_lock;
@@ -1945,7 +1909,7 @@ struct bsr_peer_device {
 	struct peer_device_conf *conf; /* RCU, for updates: resource->conf_update */
 	enum bsr_disk_state disk_state[2];
 	enum bsr_repl_state repl_state[2];
-	// BSR-1067 when you add a bitmap queue, if the status is L_STARTING_SYNC_S or L_STARTING_SYNC_T, the latest replication status is set.
+	// when you add a bitmap queue, if the status is L_STARTING_SYNC_S or L_STARTING_SYNC_T, the latest replication status is set.
 	// used to prevent missing bitmap exchanges due to changes in replication status during invalidate(-remote) progress.
 	enum bsr_repl_state repl_state_on_bitmap_queuing;
 	bool resync_susp_user[2];
@@ -1966,7 +1930,7 @@ struct bsr_peer_device {
 	int bitmap_index;
 	int node_id;
 	ULONG_PTR flags;
-	// DW-1806 set after initial send.
+	// set after initial send.
 	wait_queue_head_t state_initial_send_wait;
 
 	enum bsr_repl_state start_resync_side;
@@ -1979,10 +1943,9 @@ struct bsr_peer_device {
 	struct bsr_work propagate_uuids_work;
 	struct ov_work fast_ov_work;
 
-	// BSR-1039 increase when changing from congestion to sync source.
+	// increase when changing from congestion to sync source.
 	atomic_t resync_seq;
-	// BSR-1039
-	// BSR-1304 al_oos_cnt does not set 0 in disconnecting, but increases or decreases according to logic.
+	// al_oos_cnt does not set 0 in disconnecting, but increases or decreases according to logic.
 	atomic_t al_oos_cnt;
 
 	/* Used to track operations of resync... */
@@ -1998,27 +1961,26 @@ struct bsr_peer_device {
 	atomic_t unacked_cnt;	 /* Need to send replies for */
 	atomic_t rs_pending_cnt; /* RS request/data packets on the wire */
 	atomic_t wait_for_actlog;
-	// DW-1979 the value used by the syncaget to match the "out of sync" with the sync source when exchanging the bitmap.
+	// the value used by the syncaget to match the "out of sync" with the sync source when exchanging the bitmap.
 	// set to 1 when waiting for a response to a resync request.
 	atomic_t wait_for_bm_exchange_compl;
-	// DW-1979 used to determine whether the bitmap exchange is complete on the syncsource.
+	// used to determine whether the bitmap exchange is complete on the syncsource.
 	// set to 1 to wait for bitmap exchange.
 	atomic_t wait_for_recv_bitmap;
 
-	// BSR-842 sart resync when 0 in L_BEHIND state. Set to 1 in L_BEHIND state and set to 0 when ID_OUT_OF_SYNC_FINISHED is received.
+	// sart resync when 0 in L_BEHIND state. Set to 1 in L_BEHIND state and set to 0 when ID_OUT_OF_SYNC_FINISHED is received.
 	atomic_t wait_for_out_of_sync;
 
 
-	// DW-2058 number of incomplete write requests to send out of sync
-	// DW-2076
-	// BSR-1248 The rq_pending_oos_cnt processing for OOS transfer failure and cancellation was done by another operation and should not be set to 0 at the end of the connection.
+	// number of incomplete write requests to send out of sync
+	// The rq_pending_oos_cnt processing for OOS transfer failure and cancellation was done by another operation and should not be set to 0 at the end of the connection.
 	// if it is set to 0 at the end of the connection, depending on the timing, rq_pending_oos_cnt may not be 0, so synchronization may not proceed after congestion.
 	atomic_t rq_pending_oos_cnt;
 
-	// DW-2119 this variables in the device were moved to the peer_device.
-	// DW-1904 resync start bitmap offset
+	// this variables in the device were moved to the peer_device.
+	// resync start bitmap offset
 	atomic_t64 s_resync_bb;
-	// DW-2065 resync end bitmap offset
+	// resync end bitmap offset
 	atomic_t64 e_resync_bb;
 
 	/* use checksums for *this* resync */
@@ -2033,10 +1995,9 @@ struct bsr_peer_device {
 	ULONG_PTR rs_paused;
 	/* skipped because csum was equal [unit BM_BLOCK_SIZE] */
 	ULONG_PTR rs_same_csum;
-	// DW-1886
 	/* write completed size (failed and success) */
 	atomic_t64 rs_written;
-	// DW-1886 add a log for resync to check the data flow.
+	// add a log for resync to check the data flow.
 	/* size of send resync data request */
 	ULONG_PTR rs_send_req;
 	/* size of receive resync data */
@@ -2044,7 +2005,7 @@ struct bsr_peer_device {
 
 
 #define BSR_SYNC_MARKS 8
-#define BSR_SYNC_MARK_STEP (1*HZ) // BSR-1127 changed sync event notification (3s -> 1s)
+#define BSR_SYNC_MARK_STEP (1*HZ) // changed sync event notification (3s -> 1s)
 	/* block not up-to-date at mark [unit BM_BLOCK_SIZE] */
 	ULONG_PTR rs_mark_left[BSR_SYNC_MARKS];
 	/* marks's time [unit jiffies] */
@@ -2055,7 +2016,7 @@ struct bsr_peer_device {
 
 	/* where does the admin want us to start? (sector) */
 	sector_t ov_start_sector;
-	/* BSR-835 sector of last received the ov result */
+	/* sector of last received the ov result */
 	sector_t ov_acked_sector;
 	sector_t ov_stop_sector;
 	ULONG_PTR ov_bm_position; /* bit offset for bsr_ov_bm_find_next */
@@ -2070,7 +2031,6 @@ struct bsr_peer_device {
 	/* size of skipped range in sectors. */
 	sector_t ov_last_skipped_size;
 
-	// BSR-997 
 	atomic_t64 ov_req_sector; // sector sent ov request
 	atomic_t64 ov_reply_sector; // sector waiting for ov reply
 	atomic_t64 ov_split_req_sector; // sector sent split ov request
@@ -2080,7 +2040,7 @@ struct bsr_peer_device {
 	bool ov_split_by_skip_list; // split ov reply generated by skip_list
 	spinlock_t ov_lock;
 
-	// BSR-52 for report at ov done
+	// for report at ov done
 	struct list_head ov_oos_info_list;
 	int ov_oos_info_list_cnt;
 	int ov_oos_info_report_num;
@@ -2096,16 +2056,15 @@ struct bsr_peer_device {
 	int rs_last_events;  /* counter of read or write "events" (unit sectors)
 			      * on the lower level device when we last looked. */
 	int rs_in_flight; /* resync sectors in flight (to proxy, in proxy and from proxy) */
-	// BSR-838 save time every second to initialize rs_in_light to zero. 
+	// save time every second to initialize rs_in_light to zero.
 	ULONG_PTR rs_in_flight_mark_time;
 
 	ULONG_PTR ov_left; /* in bits */
-	// BSR-997
 	sector_t ov_left_sectors; /* in sector */
 	sector_t ov_skipped; /* in sector */
 	PVOLUME_BITMAP_BUFFER fast_ov_bitmap;
 
-	// BSR-835 ov bitmap buffer reference count management
+	// ov bitmap buffer reference count management
 	struct kref ov_bm_ref;
 
 	u64 current_uuid;
@@ -2141,13 +2100,11 @@ struct bsr_peer_device {
 	struct {/* sender todo per peer_device */
 		bool was_ahead;
 	} todo;
-	// DW-1981
 	struct bm_xfer_ctx bm_ctx;
 
-	// BSR-676
 	atomic_t notify_flags;
 
-	// BSR-838 be used to set replication and resync ratios
+	// be used to set replication and resync ratios
 	atomic_t64 repl_ratio;
 	atomic_t64 resync_ratio;
 	atomic_t64 cur_resync_sended;
@@ -2163,13 +2120,12 @@ struct bsr_peer_device {
 
 	struct timer_list sended_timer;
 
-	// BSR-1170 count for replication data and incomplete local writes that fail to transmit OOS.
+	// count for replication data and incomplete local writes that fail to transmit OOS.
 	atomic_t64 local_writing;
 	wait_queue_head_t local_writing_wait;
-	// BSR-1170 used to perform a reconnection resync for an OOS that has not completed a local write at the start of bitmap transmission.
+	// used to perform a reconnection resync for an OOS that has not completed a local write at the start of bitmap transmission.
 	atomic_t start_sending_bitmap;
 
-	// BSR-1213
 	atomic_t start_init_sync;
 };
 
@@ -2182,7 +2138,6 @@ struct submit_worker {
 	struct list_head peer_writes;
 };
 
-// BSR-1054
 struct io_pending_info {
 	struct bio *bio;
 	ktime_t io_start_kt;
@@ -2203,13 +2158,13 @@ struct bsr_device {
 	struct dentry *debugfs_vol;
 	struct dentry *debugfs_vol_oldest_requests;
 	struct dentry *debugfs_vol_act_log_extents;
-	struct dentry *debugfs_vol_act_log_stat; // BSR-765
+	struct dentry *debugfs_vol_act_log_stat;
 	struct dentry *debugfs_vol_data_gen_id;
 	struct dentry *debugfs_vol_io_frozen;
 	struct dentry *debugfs_vol_ed_gen_id;
 	struct dentry *debugfs_vol_io_stat;
 	struct dentry *debugfs_vol_io_complete;
-	struct dentry *debugfs_vol_io_pending; // BSR-1054
+	struct dentry *debugfs_vol_io_pending;
 	struct dentry *debugfs_vol_req_timing;
 	struct dentry *debugfs_vol_peer_req_timing;
 #endif
@@ -2255,7 +2210,6 @@ struct bsr_device {
 	atomic_t local_cnt;	 /* Waiting for local completion */
 	atomic_t suspend_cnt;
 
-	 // BSR-1054
 	struct list_head io_pending_list;
 	spinlock_t io_pending_list_lock;
 	ktime_t io_pending_latency;
@@ -2271,29 +2225,28 @@ struct bsr_device {
 
 	struct bsr_bitmap *bitmap;
 	ULONG_PTR bm_resync_fo; /* bit offset for bsr_bm_find_next */
-	// BSR-969 change the name above for use in resync timer settings as well (bm_resync_fo_mutex => bm_resync_and_resync_timer_fo_mutex)
+	// change the name above for use in resync timer settings as well (bm_resync_fo_mutex => bm_resync_and_resync_timer_fo_mutex)
 	struct mutex bm_resync_and_resync_timer_fo_mutex;
 #ifdef SPLIT_REQUEST_RESYNC
-	// DW-2042
 	struct list_head resync_pending_sectors;
-	// DW-2058 mutex for resync pending list
+	// mutex for resync pending list
 	struct mutex resync_pending_fo_mutex;
 
-	// DW-1911 marked replication list, used for resync
+	// marked replication list, used for resync
 	//does not use lock because it guarantees synchronization for the use of marked_rl_list.
 	//Use lock if you cannot guarantee future marked_rl_list synchronization
 	struct list_head marked_rl_list;
 
-	// DW-1904 range set from out of sync to in sync as replication data.
+	// range set from out of sync to in sync as replication data.
 	//used to determine whether to replicate during resync.
 	ULONG_PTR s_rl_bb;
 	ULONG_PTR e_rl_bb;
 
-	// DW-1911 hit resync in progress hit marked replicate,in sync count
+	// hit resync in progress hit marked replicate,in sync count
 	ULONG_PTR h_marked_bb;
 	ULONG_PTR h_insync_bb;
 #endif
-	int open_cnt; // BSR-1151 change open_rw_cnt, open_ro_cnt to open_cnt
+	int open_cnt; // change open_rw_cnt, open_ro_cnt to open_cnt
 	/* FIXME clean comments, restructure so it is more obvious which
 	 * members are protected by what */
 
@@ -2320,7 +2273,7 @@ struct bsr_device {
 	struct submit_worker submit;
 	bool susp_quorum[2];		/* IO suspended quorum lost */
 
-	// DW-1755 disk error information structure is managed as a list, 
+	// disk error information structure is managed as a list,
 	/* and the error count is stored separately for the status command.
 	Disk errors rarely occur, and even if they occur, 
 	the list counts will not increase in a large amount 
@@ -2342,7 +2295,7 @@ struct bsr_device {
 	struct timing_stat al_after_bm_write_hinted_kt;
 	struct timing_stat al_after_sync_page_kt;
 
-	// BSR-765 add AL performance aggregation
+	// add AL performance aggregation
 	unsigned e_al_starving, e_al_pending, e_al_used, e_al_busy, e_al_wouldblock;
 	unsigned al_wait_retry_cnt, al_wait_retry_total, al_wait_retry_max;
 
@@ -2351,18 +2304,14 @@ struct bsr_device {
 	atomic_t io_size[2]; /* bytes */
 	struct timing_stat local_complete_kt; /* bsr_request_endio time aggregation*/
 	struct timing_stat master_complete_kt; /* complete_master_bio time aggregation*/
-	// BSR-676
 	atomic_t notify_flags;
-	// BSR-904
 #ifdef _LIN
 	atomic_t mounted_cnt;
 #endif
-	// BSR-1145
 	struct bsr_offset_buffer accelbuf;
 	
-	// BSR-1220 mutex used to synchronize replication data and synchronization data during delay processing.
+	// mutex used to synchronize replication data and synchronization data during delay processing.
 	struct mutex submit_mutex;
-	// BSR-1552
 #ifdef _LIN
 	char *mount_path;
 #endif
@@ -2493,7 +2442,7 @@ enum dds_flags {
 	DDSF_NO_RESYNC = 2, /* Do not run a resync for the new space */
 	DDSF_IGNORE_PEER_CONSTRAINTS = 4,
 	DDSF_2PC = 8, /* local only, not on the wire */
-	// BSR-1327 This enum is set during volume attachment.
+	// This enum is set during volume attachment.
 	DDSF_ATTACHING = 16, 
 };
 
@@ -2544,10 +2493,8 @@ extern int _bsr_send_bitmap_exchange_state(struct bsr_peer_device *peer_device, 
 extern void *bsr_prepare_drequest_csum(struct bsr_peer_request *peer_req, int digest_size);
 extern int bsr_send_ov_request(struct bsr_peer_device *, sector_t sector, int size);
 
-// DW-2037
 extern void bsr_send_bitmap_source_complete(struct bsr_device *, struct bsr_peer_device *, int);
 
-// DW-1979
 extern void bsr_send_bitmap_target_complete(struct bsr_device *, struct bsr_peer_device *, int);
 extern int bsr_send_bitmap(struct bsr_device *, struct bsr_peer_device *);
 extern int bsr_send_dagtag(struct bsr_connection *connection, u64 dagtag);
@@ -2571,23 +2518,20 @@ extern void bsr_md_write(struct bsr_device *device, void *buffer);
 extern void bsr_md_sync(struct bsr_device *device);
 extern void bsr_md_sync_if_dirty(struct bsr_device *device);
 extern int  bsr_md_read(struct bsr_device *device, struct bsr_backing_dev *bdev);
-// DW-1145
 extern void bsr_propagate_uuids(struct bsr_device *device, u64 nodes) __must_hold(local);
 extern void bsr_uuid_received_new_current(struct bsr_peer_device *, u64 , u64) __must_hold(local);
 extern void bsr_uuid_set_bitmap(struct bsr_peer_device *peer_device, u64 val) __must_hold(local);
 extern void _bsr_uuid_set_bitmap(struct bsr_peer_device *peer_device, u64 val) __must_hold(local);
 extern void _bsr_uuid_set_current(struct bsr_device *device, u64 val) __must_hold(local);
-// BSR-967 add arguments for younger primary
+// add arguments for younger primary
 extern void bsr_uuid_new_current(struct bsr_device *device, bool forced, bool younger, bool need_rotate_bm, const char* caller);
 extern void bsr_uuid_new_current_by_user(struct bsr_device *device, bool need_rotate_bm);
 extern void _bsr_uuid_push_history(struct bsr_device *device, u64 val, u64 *old_val) __must_hold(local);
 extern u64 _bsr_uuid_pull_history(struct bsr_peer_device *peer_device, u64 *val) __must_hold(local);
 extern void __bsr_uuid_set_bitmap(struct bsr_peer_device *peer_device, u64 val) __must_hold(local);
 extern u64 bsr_uuid_resync_finished(struct bsr_peer_device *peer_device, struct bsr_peer_md *old_peer_md, u64 *removed_history, u64 *before_uuid) __must_hold(local);
-// BSR-863
 u64 bsr_uuid_resync_finished_rollback(struct bsr_peer_device *peer_device, u64 do_nodes, u64 uuid, struct bsr_peer_md *peer_md, u64 history) __must_hold(local);
 
-// DW-955
 extern void forget_bitmap(struct bsr_device *device, int node_id) __must_hold(local);
 extern void bsr_uuid_detect_finished_resyncs(struct bsr_peer_device *peer_device) __must_hold(local);
 extern u64 bsr_weak_nodes_device(struct bsr_device *device);
@@ -2623,7 +2567,6 @@ extern int bsr_bitmap_io_from_worker(struct bsr_device *,
 extern int bsr_bmio_set_n_write(struct bsr_device *device, struct bsr_peer_device *) __must_hold(local);
 
 
-// DW-844
 extern bool SetOOSAllocatedCluster(struct bsr_device *device, struct bsr_peer_device *, enum bsr_repl_state side, bool bitmap_lock, bool *bSync) __must_hold(local);
 extern bool isFastInitialSync(void);
 extern PVOID GetVolumeBitmap(struct bsr_device *device, ULONGLONG * pullTotalCluster, ULONG * pulBytesPerCluster);
@@ -2634,12 +2577,10 @@ extern bool isDeviceMounted(struct bsr_device *device);
 #endif
 extern int bsr_bmio_clear_all_n_write(struct bsr_device *device, struct bsr_peer_device *) __must_hold(local);
 extern int bsr_bmio_set_all_n_write(struct bsr_device *device, struct bsr_peer_device *) __must_hold(local);
-// DW-1293
 extern int bsr_bmio_set_all_or_fast(struct bsr_device *device, struct bsr_peer_device *peer_device) __must_hold(local);
 extern bool bsr_device_stable(struct bsr_device *device, u64 *authoritative);
 
 
-// DW-1315
 extern bool bsr_device_stable_ex(struct bsr_device *device, u64 *authoritative, enum which_state which, bool locked);
 
 extern void bsr_flush_peer_acks(struct bsr_resource *resource);
@@ -2758,7 +2699,6 @@ __bsr_next_peer_device_ref(u64 *, struct bsr_peer_device *, struct bsr_device *)
  * log, leaving this many sectors for the bitmap.
  */
 
-// DW-1335 
 #define BSR_MAX_SECTORS_FIXED_BM \
 	  (((256 << 20 >> 9) - (32768 >> 9) - (4096 >> 9)) * (1LL<<(BM_EXT_SHIFT-9))) 
 	  
@@ -2796,7 +2736,6 @@ __bsr_next_peer_device_ref(u64 *, struct bsr_peer_device *, struct bsr_device *)
 #error Architecture not supported: BSR_MAX_BIO_SIZE > (BIO_MAX_VECS << PAGE_SHIFT)
 #endif
 #endif
-// BSR-1521
 #define BSR_MAX_BIO_SIZE_SAFE (1U << 12)       /* Works always = 4k */
 #define BSR_MAX_SIZE_H80_PACKET (1U << 15) /* Header 80 only allows packets up to 32KiB data */
 #define BSR_MAX_BIO_SIZE_P95    (1U << 17) /* Protocol 95 to 99 allows bios up to 128KiB */
@@ -2819,7 +2758,6 @@ extern ULONG_PTR bsr_bm_count_bits(struct bsr_device *, unsigned int, ULONG_PTR,
 /* bm_set_bits variant for use while holding bsr_bm_lock,
 * may process the whole bitmap in one go */
 extern void bsr_bm_set_many_bits(struct bsr_peer_device *, ULONG_PTR, ULONG_PTR);
-// DW-1996
 extern void bsr_bm_clear_many_bits(struct bsr_device *, int, ULONG_PTR, ULONG_PTR);
 extern ULONG_PTR bsr_bm_test_bit(struct bsr_peer_device *, const ULONG_PTR);
 
@@ -2841,21 +2779,17 @@ extern sector_t      bsr_bm_capacity(struct bsr_device *device);
 
 #define BSR_END_OF_BITMAP	UINTPTR_MAX
 
-// DW-1979 25000000 is 100 Gbyte (1bit = 4k) 
+// 25000000 is 100 Gbyte (1bit = 4k)
 #define RANGE_NEXT_BIT 25000000
 extern ULONG_PTR bsr_bm_range_find_next_zero(struct bsr_peer_device *, ULONG_PTR, ULONG_PTR);
 
-// BSR-835
 extern void bsr_free_ov_bm(struct kref *kref);
-// BSR-1121
 extern ULONG_PTR bsr_ov_bm_bits(struct bsr_peer_device *peer_device);
 
-// BSR-118
 extern ULONG_PTR bsr_ov_bm_test_bit(struct bsr_peer_device *, const ULONG_PTR);
 extern ULONG_PTR bsr_ov_bm_total_weight(struct bsr_peer_device *);
 extern ULONG_PTR bsr_ov_bm_range_find_next(struct bsr_peer_device *, ULONG_PTR, ULONG_PTR);
 extern ULONG_PTR bsr_ov_bm_find_abort_bit(struct bsr_peer_device *);
-// DW-1978
 extern ULONG_PTR bsr_bm_range_find_next(struct bsr_peer_device *, ULONG_PTR, ULONG_PTR);
 extern ULONG_PTR bsr_bm_find_next(struct bsr_peer_device *, ULONG_PTR);
 /* bm_find_next variants for use while you hold bsr_bm_lock() */
@@ -2864,7 +2798,6 @@ extern ULONG_PTR _bsr_bm_find_next_zero(struct bsr_peer_device *, ULONG_PTR);
 extern ULONG_PTR _bsr_bm_total_weight(struct bsr_device *, int);
 extern ULONG_PTR bsr_bm_total_weight(struct bsr_peer_device *);
 
-// DW-1859
 extern void check_and_clear_io_error_in_primary(struct bsr_device *);
 extern void check_and_clear_io_error_in_secondary(struct bsr_peer_device *);
 
@@ -2962,7 +2895,6 @@ extern void bsr_destroy_connection(struct kref *kref);
 extern struct bsr_resource *bsr_find_resource(const char *name);
 extern void bsr_destroy_resource(struct kref *kref);
 extern void conn_free_crypto(struct bsr_connection *connection);
-// DW-1398
 extern void dtt_put_listeners(struct bsr_transport *);
 
 /* bsr_req */
@@ -3031,14 +2963,11 @@ void bsr_resync_after_changed(struct bsr_device *device);
 extern bool bsr_stable_sync_source_present(struct bsr_peer_device *, enum which_state);
 extern void bsr_start_resync(struct bsr_peer_device *, enum bsr_repl_state);
 
-// DW-1314
-// DW-1315
 extern bool bsr_inspect_resync_side(struct bsr_peer_device *peer_device, enum bsr_repl_state side, enum which_state which, bool locked);
 
 extern void resume_next_sg(struct bsr_device *device);
 extern void suspend_other_sg(struct bsr_device *device);
 extern int bsr_resync_finished(const char* , struct bsr_peer_device *, enum bsr_disk_state);
-// BSR-595
 extern void verify_progress(struct bsr_peer_device *peer_device,
         sector_t sector, int size, bool acked);
 extern void verify_skipped_block(struct bsr_peer_device *peer_device,
@@ -3061,7 +2990,6 @@ extern void repost_up_to_date_fn(BSR_TIMER_FN_ARG);
 #endif 
 
 #ifdef _LIN
-// BSR-875
 static inline void sub_kvmalloc_mem_usage(void * objp, size_t size)
 {
 	if (objp) {
@@ -3093,7 +3021,7 @@ static inline struct request_queue *bsr_blk_alloc_queue(void)
 static inline void ov_out_of_sync_print(struct bsr_peer_device *peer_device, bool ov_done)
 {
 	if (peer_device->ov_last_oos_size) {
-		// BSR-52 add in the list for the report function.
+		// add in the list for the report function.
 		struct ov_oos_info *ov_oos = bsr_kzalloc(sizeof(struct ov_oos_info), GFP_KERNEL, '19SB');
 		if(ov_oos) {
 			INIT_LIST_HEAD(&ov_oos->list);
@@ -3133,7 +3061,7 @@ static inline void ov_out_of_sync_print(struct bsr_peer_device *peer_device, boo
 static inline void ov_skipped_print(struct bsr_peer_device *peer_device, bool ov_done)
 {
     if (peer_device->ov_last_skipped_size) {
-		// BSR-52 add in the list for the report function.
+		// add in the list for the report function.
 		struct ov_skipped_info *ov_skipped = bsr_kzalloc(sizeof(struct ov_skipped_info), GFP_KERNEL, '29SB');
 		if(ov_skipped) {
 			INIT_LIST_HEAD(&ov_skipped->list);
@@ -3165,7 +3093,7 @@ static inline void ov_skipped_print(struct bsr_peer_device *peer_device, bool ov
 		sector_t last_start = 0;
 		sector_t last_size = 0;
 		list_for_each_entry_safe_ex(struct ov_skipped_info, ov_skipped, tmp, &peer_device->ov_skipped_info_list, list) {
-			// BSR-1655 change verify skipped sector logs from info to debug to avoid excessive log output
+			// change verify skipped sector logs from info to debug to avoid excessive log output
 			bsr_debug(9, BSR_LC_RESYNC_OV, peer_device, "Report(%d) skipped verify, too busy. sectors start(%llu), size(%llu)", peer_device->ov_skipped_info_report_num,
 				(unsigned long long)ov_skipped->ov_skipped_start,
 				(unsigned long long)ov_skipped->ov_skipped_size);
@@ -3182,7 +3110,7 @@ static inline void ov_skipped_print(struct bsr_peer_device *peer_device, bool ov
 			bsr_kfree(ov_skipped);
 		}
 
-		// BSR-1655 summarize skipped verify info
+		// summarize skipped verify info
 		if (skipped_cnt) {
 			bsr_info(249, BSR_LC_RESYNC_OV, peer_device,
 				"Report(%d) skipped verify, too busy. ranges(%u), total sectors(%llu), first sector(%llu) size(%llu), last sector(%llu) size(%llu)",
@@ -3210,7 +3138,6 @@ extern int w_e_reissue(struct bsr_work *, int);
 extern int w_restart_disk_io(struct bsr_work *, int);
 extern int w_start_resync(struct bsr_work *, int);
 extern int w_send_uuids(struct bsr_work *, int);
-// BSR-118
 extern int w_fast_ov_get_bm(struct bsr_work *, int);
 
 #ifdef _WIN
@@ -3221,6 +3148,9 @@ extern void resync_timer_fn(BSR_TIMER_FN_ARG);
 extern void start_resync_timer_fn(BSR_TIMER_FN_ARG);
 #endif
 
+#ifdef _LIN
+extern void bsr_peer_write_local_done(struct bsr_peer_request *peer_req);
+#endif
 extern void bsr_endio_write_sec_final(struct bsr_peer_request *peer_req);
 
 void __update_timing_details(
@@ -3283,7 +3213,6 @@ extern int bsr_ack_receiver(struct bsr_thread *thi);
 extern void bsr_send_ping_wf(struct work_struct *ws);
 extern void bsr_send_acks_wf(struct work_struct *ws);
 extern void bsr_send_peer_ack_wf(struct work_struct *ws);
-// DW-1191
 extern void bsr_send_out_of_sync_wf(struct work_struct *ws);
 extern bool bsr_rs_c_min_rate_throttle(struct bsr_peer_device *);
 extern bool bsr_rs_should_slow_down(struct bsr_peer_device *, sector_t,
@@ -3357,7 +3286,7 @@ static inline void _bsr_end_io_acct(struct bsr_device *device, struct bsr_reques
 
 
 
-#ifdef _WIN // DW-1607 get the real size of the meta disk.
+#ifdef _WIN // get the real size of the meta disk.
 static __inline sector_t bsr_get_md_capacity(struct block_device *bdev)
 {
 	if (!bdev) {
@@ -3434,7 +3363,7 @@ static inline void bsr_set_my_capacity(struct bsr_device *device,
 
 	device->this_bdev->d_size = size << 9;
 #else // _LIN
-	// BSR-1242 define for rhel 9.0 and 9.1 and later.
+	// define for rhel 9.0 and 9.1 and later.
 #if defined(COMPAT_HAVE_SET_CAPACITY_AND_NOTIFY_GENHD) || defined(COMPAT_HAVE_SET_CAPACITY_AND_NOTIFY_BLKDEV) 
 	set_capacity_and_notify(device->vdisk, size);
 #else
@@ -3442,7 +3371,6 @@ static inline void bsr_set_my_capacity(struct bsr_device *device,
 #ifdef COMPAT_HAVE_REVALIDATE_DISK_SIZE
 	revalidate_disk_size(device->vdisk, false);
 #else
-	// BSR-1242
 	revalidate_disk(device->vdisk);
 #endif
 #endif
@@ -3527,10 +3455,9 @@ extern int bsr_rs_del_all(struct bsr_peer_device *);
 extern void bsr_rs_failed_io(struct bsr_peer_device *, sector_t, int);
 extern void bsr_advance_rs_marks(struct bsr_peer_device *, ULONG_PTR);
 extern bool bsr_set_all_out_of_sync(struct bsr_device *, sector_t, int);
-// DW-1191
 extern unsigned long bsr_set_sync(const char* caller, struct bsr_device *, sector_t, int, ULONG_PTR, ULONG_PTR);
 
-// BSR-444 add parameter locked(rcu_read_lock)
+// add parameter locked(rcu_read_lock)
 extern ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_device,
 	ULONG_PTR sbnr, ULONG_PTR ebnr, update_sync_bits_mode mode, bool locked);
 
@@ -3547,7 +3474,6 @@ extern void bsr_al_shrink(struct bsr_device *device);
 extern bool bsr_sector_has_priority(struct bsr_peer_device *, sector_t);
 extern int bsr_al_initialize(struct bsr_device *, void *);
 
-// BSR-1001
 extern void check_remaining_out_of_sync(struct bsr_device* device);
 /* bsr_nl.c */
 
@@ -3574,14 +3500,12 @@ extern void notify_peer_device_state(struct sk_buff *,
 				     struct bsr_peer_device *,
 				     struct peer_device_info *,
 				     enum bsr_notification_type);
-// BSR-1125
 extern void bsr_broadcast_peer_device_state(struct bsr_peer_device *peer_device);
 extern void notify_helper(enum bsr_notification_type, struct bsr_resource *, struct bsr_device *,
 			  struct bsr_connection *, const char *, int);
 extern void notify_path(struct bsr_connection *, struct bsr_path *,
 			enum bsr_notification_type);
 
-// BSR-859
 extern void notify_node_info(struct sk_buff *skb, 
 					 unsigned int,
 					 struct bsr_resource *resource,
@@ -3590,7 +3514,6 @@ extern void notify_node_info(struct sk_buff *skb,
 					 __u8 cmd,
 					 enum bsr_notification_type type);
 
-// BSR-676
 #define BSR_GI_NOTI_UUID 0x00
 #define BSR_GI_NOTI_DEVICE_FLAG 0x01
 #define BSR_GI_NOTI_PEER_DEVICE_FLAG 0x02
@@ -3599,7 +3522,6 @@ extern void notify_gi_uuid_state(struct sk_buff*, unsigned int, struct bsr_peer_
 extern void notify_gi_device_mdf_flag_state(struct sk_buff*, unsigned int, struct bsr_device *, enum bsr_notification_type);
 extern void notify_gi_peer_device_mdf_flag_state(struct sk_buff*, unsigned int, struct bsr_peer_device*, enum bsr_notification_type);
 
-// BSR-734
 extern void notify_split_brain(struct bsr_connection *, char * recover_type);
 
 extern sector_t bsr_local_max_size(struct bsr_device *device) __must_hold(local);
@@ -3655,33 +3577,30 @@ static inline void __bsr_chk_io_error_(struct bsr_device *device,
 	int max_passthrough_cnt = 0;
 	bool do_detach = false;
 
-	// BSR-1453 
 	if(device->ldev) {
 		rcu_read_lock();
 		ep = rcu_dereference(device->ldev->disk_conf)->on_io_error;
 		max_passthrough_cnt = rcu_dereference(device->ldev->disk_conf)->max_passthrough_count;
 		rcu_read_unlock();
 	} else {
-		// BSR-1453 if ldev is not set, set the following values.
+		// if ldev is not set, set the following values.
 		ep = EP_PASSTHROUGH;
 		max_passthrough_cnt = 0;
 	}
 	
 	switch (ep) {
-		// DW-1755
 	case EP_PASSTHROUGH:
-		// BSR-720 BSR-731 detach if io_error_count exceeds max_passthrough_count
+		// detach if io_error_count exceeds max_passthrough_count
 		if (df == BSR_READ_ERROR || df == BSR_WRITE_ERROR) {
 			if (max_passthrough_cnt && (atomic_read(&device->io_error_count) > max_passthrough_cnt))
 				do_detach = true;
 		}
 
-		// DW-1814 
 		// If an error occurs in the meta volume, disk consistency can not be guaranteed and replication must be stopped in any case. 
 		if (df == BSR_FORCE_DETACH)
 			set_bit(FORCE_DETACH, &device->flags);
 		if (df == BSR_META_IO_ERROR || df == BSR_FORCE_DETACH || do_detach) {
-			// DW-2033 Change to Failed even at Attaching
+			// Change to Failed even at Attaching
 			if (device->disk_state[NOW] > D_FAILED || device->disk_state[NOW] == D_ATTACHING) {
 				begin_state_change_locked(device->resource, CS_HARD);
 				__change_disk_state(device, D_FAILED, __FUNCTION__);
@@ -3695,7 +3614,6 @@ static inline void __bsr_chk_io_error_(struct bsr_device *device,
 			}
 		}
 		else {
-			// DW-1814 
 			// In the event of a write or read error on a clone volume, there is no action here to commit it to the failure handling mechanism.
 			// When a write error occurs in the duplicate volume, P_NEG_ACK is transmitted and the OOS is recorded and synchronized.
 			// When a read error occurs, P_NEG_RS_DREPLY is transmitted, and synchronization can be restarted for failed bits.
@@ -3743,7 +3661,7 @@ static inline void __bsr_chk_io_error_(struct bsr_device *device,
 			*/
 			if (df == BSR_FORCE_DETACH)
 				set_bit(FORCE_DETACH, &device->flags);
-			// DW-2033 Change to Failed even at Attaching
+			// Change to Failed even at Attaching
 			if (device->disk_state[NOW] > D_FAILED || device->disk_state[NOW] == D_ATTACHING) {
 				begin_state_change_locked(device->resource, CS_HARD);
 				__change_disk_state(device, D_FAILED, __FUNCTION__);
@@ -3828,7 +3746,7 @@ static inline sector_t bsr_get_max_capacity(struct bsr_backing_dev *bdev)
 	switch (bdev->md.meta_dev_idx) {
 	case BSR_MD_INDEX_INTERNAL:
 	case BSR_MD_INDEX_FLEX_INT:
-#ifdef _WIN // DW-1469 get real size
+#ifdef _WIN // get real size
 		s = bsr_get_capacity(bdev->backing_bdev->bd_contains)
 #else // _LIN
 		s = bsr_get_capacity(bdev->backing_bdev)
@@ -3838,7 +3756,7 @@ static inline sector_t bsr_get_max_capacity(struct bsr_backing_dev *bdev)
 			: 0;
 		break;
 	case BSR_MD_INDEX_FLEX_EXT:		
-#ifdef _WIN // DW-1469
+#ifdef _WIN
 		s = min_t(sector_t, BSR_MAX_SECTORS_FLEX,
 				bsr_get_capacity(bdev->backing_bdev->bd_contains));
 #else // _LIN
@@ -3851,7 +3769,7 @@ static inline sector_t bsr_get_max_capacity(struct bsr_backing_dev *bdev)
 				     - bdev->md.bm_offset));
 		break;
 	default:		
-#ifdef _WIN // DW-1469
+#ifdef _WIN
 		s = min_t(sector_t, BSR_MAX_SECTORS,
 				bsr_get_capacity(bdev->backing_bdev->bd_contains));
 #else // _LIN
@@ -3880,7 +3798,6 @@ static inline sector_t bsr_md_ss(struct bsr_backing_dev *bdev)
 		return (bsr_get_capacity(bdev->backing_bdev) & ~7ULL) - 8;
 
 	/* external, some index; this is the old fixed size layout */
-	// DW-1335
 	return (256 << 20 >> 9) * bdev->md.meta_dev_idx;
 }
 
@@ -3929,7 +3846,7 @@ bsr_post_work(struct bsr_resource *resource, int work_bit)
 	}
 }
 
-// DW-1755 passthrough policy
+// passthrough policy
  /* Synchronization objects used in the process of forwarding events to events2 
  * only work when irql is less than APC_LEVEL. 
  * However, because the completion routine can operate in DISPATCH_LEVEL, 
@@ -3966,7 +3883,6 @@ bsr_queue_notify_io_error(struct bsr_device *device, unsigned char disk_type, un
 }
 
 
-// BSR-676
 static inline void
 bsr_queue_notify_update_gi(struct bsr_device *device, struct bsr_peer_device *peer_device, int type)
 {
@@ -3987,7 +3903,6 @@ bsr_queue_notify_update_gi(struct bsr_device *device, struct bsr_peer_device *pe
 extern void bsr_flush_workqueue(struct bsr_resource* resource, struct bsr_work_queue *work_queue);
 extern void bsr_flush_workqueue_timeout(struct bsr_resource* resource, struct bsr_work_queue *work_queue);
 
-// BSR-793
 #ifdef _WIN
 #define send_sig(sig, task, n) force_sig(sig, task)
 #endif
@@ -4006,7 +3921,7 @@ static inline void wake_ack_receiver(struct bsr_connection *connection)
 {
 	struct task_struct *task = connection->ack_receiver.task;
 	if (task && get_t_state(&connection->ack_receiver) == RUNNING)
-		send_sig(SIGXCPU, task, 1); // BSR-793 use send_sig not force_sig
+		send_sig(SIGXCPU, task, 1); // use send_sig not force_sig
 }
 
 static inline void request_ping(struct bsr_connection *connection)
@@ -4024,7 +3939,6 @@ extern int bsr_send_command(struct bsr_peer_device *, enum bsr_packet, enum bsr_
 
 extern int bsr_send_ping(struct bsr_connection *connection);
 extern int bsr_send_ping_ack(struct bsr_connection *connection);
-// BSR-863
 extern int bsr_send_uuid_ack(struct bsr_connection *connection);
 extern int conn_send_state_req(struct bsr_connection *, int vnr, enum bsr_packet, union bsr_state, union bsr_state);
 extern int conn_send_twopc_request(struct bsr_connection *, int vnr, enum bsr_packet, struct p_twopc_request *);
@@ -4048,17 +3962,13 @@ static inline void bsr_thread_restart_nowait(struct bsr_thread *thi)
 static inline void set_ap_in_flight(struct bsr_connection *connection, unsigned int i)
 {
 	atomic_set64(&connection->ap_in_flight, i);
-	// BSR-839
 	atomic_set(&connection->ap_in_flight_cnt, i);
-	// BSR-1672 
 	connection->in_flight_last_ap_change = 0;
 }
 static inline void add_ap_in_flight(unsigned int size, struct bsr_connection *connection)
 {
 	atomic_add64(size, &connection->ap_in_flight);
-	// BSR-839
 	atomic_inc(&connection->ap_in_flight_cnt);
-	// BSR-1672
 	connection->in_flight_last_ap_change = jiffies;
 }
 static inline void sub_ap_in_flight(unsigned int size, struct bsr_connection *connection)
@@ -4068,23 +3978,18 @@ static inline void sub_ap_in_flight(unsigned int size, struct bsr_connection *co
 	
 	if (atomic_dec_return(&connection->ap_in_flight_cnt) < 0)
 		atomic_set(&connection->ap_in_flight_cnt, 0);
-	// BSR-1672
 	connection->in_flight_last_ap_change = jiffies;
 }
 static inline void set_rs_in_flight(struct bsr_connection *connection, unsigned int i)
 {
 	atomic_set64(&connection->rs_in_flight, i);
-	// BSR-839
 	atomic_set(&connection->rs_in_flight_cnt, i);
-	// BSR-1672
 	connection->in_flight_last_rs_change = 0;
 }
 static inline void add_rs_in_flight(unsigned int size, struct bsr_connection *connection)
 {
 	atomic_add64(size, &connection->rs_in_flight);
-	// BSR-839
 	atomic_inc(&connection->rs_in_flight_cnt);
-	// BSR-1672
 	connection->in_flight_last_rs_change = jiffies;
 }
 static inline void sub_rs_in_flight(unsigned int size, struct bsr_connection *connection, bool sync_done)
@@ -4093,7 +3998,6 @@ static inline void sub_rs_in_flight(unsigned int size, struct bsr_connection *co
 		atomic_set64(&connection->rs_in_flight, 0);
 	if (sync_done && (atomic_dec_return(&connection->rs_in_flight_cnt) < 0))
 		atomic_set(&connection->rs_in_flight_cnt, 0);
-	// BSR-1672
 	connection->in_flight_last_rs_change = jiffies;
 }
 
@@ -4261,7 +4165,7 @@ static inline void put_ldev(const char* caller, struct bsr_device *device)
 	D_ASSERT(device, i >= 0);
 	if (i == 0) {
 		if (disk_state == D_DISKLESS
-			// BSR-1086 check the current state of the disk, as the disk state before atomic_dec may be missing the DESTROY_DISK
+			// check the current state of the disk, as the disk state before atomic_dec may be missing the DESTROY_DISK
 			|| (device->disk_state[NOW] == D_DISKLESS && test_bit(GOING_DISKLESS, &device->flags)))
 			/* even internal references gone, safe to destroy */
 			bsr_device_post_work(device, DESTROY_DISK);
@@ -4322,7 +4226,7 @@ static inline bool bsr_state_is_stable(struct bsr_device *device)
 
 			/* Allow IO in BM exchange states with new protocols */
 		case L_WF_BITMAP_S:
-			// DW-1979 remove the DW-1121, DW-1391 issue as I/O hang can occur 
+			// Allow I/O during bitmap exchange on protocol 96 or later to prevent hangs.
 			if (peer_device->connection->agreed_pro_version < 96)
 				stable = false;
 			break;
@@ -4406,7 +4310,7 @@ static inline bool may_inc_ap_bio(struct bsr_device *device, struct bio *bio)
 
 	if (atomic_read(&device->pending_bitmap_work.n)) {
 #ifdef _LIN
-		// BSR-1336 added conditions for handling exception situations where REQ_NOMERGE is enabled but not handled independently
+		// added conditions for handling exception situations where REQ_NOMERGE is enabled but not handled independently
 		if (bio && (bio_data_dir(bio) == WRITE) && atomic_read(&device->ap_bio_cnt[WRITE])) {
 			struct bsr_request *req;
 			list_for_each_entry_ex(struct bsr_request, req, &device->pending_completion[WRITE], req_pending_local) {
@@ -4428,14 +4332,14 @@ static inline bool inc_ap_bio_cond(struct bsr_device *device, int rw, struct bio
 {
 	bool rv = false;
 	int nr_requests;
-	// DW-1925 DW-1200 request buffer maximum size.
+	// request buffer maximum size.
 	int max_req_write_cnt;
 
 	spin_lock_irq(&device->resource->req_lock);
 	nr_requests = device->resource->res_opts.nr_requests;
 	rv = may_inc_ap_bio(device, bio) && (atomic_read(&device->ap_bio_cnt[rw]) < nr_requests);
 
-	// DW-1925 postpone I/O if current request count is too big.
+	// postpone I/O if current request count is too big.
 	max_req_write_cnt = device->resource->res_opts.max_req_write_cnt;   
 	if (max_req_write_cnt < BSR_MAX_REQ_WRITE_CNT_MIN ||
 		max_req_write_cnt > BSR_MAX_REQ_WRITE_CNT_MAX)	{
@@ -4443,7 +4347,7 @@ static inline bool inc_ap_bio_cond(struct bsr_device *device, int rw, struct bio
 		max_req_write_cnt = (int)BSR_MAX_REQ_WRITE_CNT_DEF;    // use default if value is invalid.    
 	}
 
-	// DW-1925 postpone if only one of the number or size of req exceeds the maximum
+	// postpone if only one of the number or size of req exceeds the maximum
 	if (atomic_read(&device->resource->req_write_cnt) > max_req_write_cnt) {
 		device->resource->breqbuf_overflow_alarm = true;
 	
@@ -4633,7 +4537,6 @@ static inline struct bsr_connection *first_connection(struct bsr_resource *resou
 	res = wait_event_interruptible(wq, condition);
 #endif
 
-// DW-1480
 static __inline bool list_add_valid(struct list_head *new, struct list_head *prev)
 {
 	if ((new == 0 || prev == 0 || prev->next == 0) ||
@@ -4648,7 +4551,6 @@ static __inline bool list_add_valid(struct list_head *new, struct list_head *pre
 	return true;
 }
 
-// DW-1961
 static inline LONGLONG timestamp(void)
 {
 #ifdef _WIN
@@ -4682,7 +4584,6 @@ static inline LONGLONG timestamp_elapse(const char* caller, LONGLONG begin_ts, L
 	return microsec_elapse;
 }
 
-// BSR-764
 static inline void force_delay(int t) 
 {
 #ifdef _WIN
@@ -4695,13 +4596,11 @@ static inline void force_delay(int t)
 }
 #ifdef _LIN
 extern long bsr_control_ioctl(struct file *filp, unsigned int cmd, unsigned long pram);
-// BSR-597
 extern int bsr_file_rename(const char *file_path, const char *oldname, const char *newname);
 extern int bsr_file_remove(const char *file_path, const char *filename);
 #ifdef COMPAT_HAVE_DIR_CONTEXT_PARAMS
 extern int printdir(struct dir_context *ctx, const char *name, int namelen, loff_t offset, u64 ino, unsigned d_type);
 #else
-// BSR-1360
 #ifdef COMPAT_HAVE_DIR_CONTEXT_RETURN_BOOL
 extern bool printdir(struct dir_context *ctx, const char *name, int namelen, loff_t offset, u64 ino, unsigned d_type);
 #else
@@ -4770,7 +4669,6 @@ static inline bool ktime_before(const ktime_t cmp1, const ktime_t cmp2)
 #endif
 
 #ifdef _WIN
-// BSR-682
 static inline ktime_t ktime_get(void)
 {
 	ktime_t t;

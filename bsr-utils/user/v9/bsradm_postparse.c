@@ -29,6 +29,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include "bsrtool_common.h"
 #include "bsradm.h"
 #include "config_flags.h"
@@ -125,7 +128,6 @@ struct d_group_info *find_group_info_by_name(struct d_resource* res, char *name)
 	return NULL;
 }
 
-// BSR-1409
 static struct d_group_info *find_group_info_or_invalid(struct d_resource *res, char *name)
 {
 	struct d_group_info *group_info = find_group_info_by_name(res, name);
@@ -159,7 +161,7 @@ static struct d_host_info *find_host_info_by_address(struct d_resource* res, str
 
 static struct d_address *effective_host_address(struct hname_address *ha)
 {
-	// BSR-1713 prefer public-address when it is configured, otherwise use address.
+	// prefer public-address when it is configured, otherwise use address.
 	if (ha->public_address.addr)
 		return &ha->public_address;
 
@@ -213,7 +215,6 @@ static void _set_host_info_in_host_address_pairs(struct d_resource *res,
 		} else if (ha->by_address) {
 			host_info = find_host_info_by_address(res, &ha->address);
 			/* The name will be used for nice comments only ... */
-			// BSR-479
 			if (!host_info) {
 				err("%s:%d: in resource %s a hostname is given\n"
 					"with a \"address\" keyword, and no matching host section\n",
@@ -260,7 +261,6 @@ static void _set_host_info_in_host_address_pairs(struct d_resource *res,
 				else
 					have_port = false;
 			}
-			// BSR-1433
 			if(host_info->public_address.addr) 
 				ha->public_address = host_info->public_address;
 			if (!(have_address && have_port)) {
@@ -331,17 +331,16 @@ static void hanme_set_host_config(struct hname_address *ha, struct d_host_info *
 		ha->faked_hostname = 1;
 		ha->parsed_address = 1;
 	}
-	// BSR-1433
 	if(host_info->public_address.addr)
 		ha->public_address = host_info->public_address;
 }
 
-// BSR-1409 if hname_address is set to a group, obtain and set the host information from that group.
+// if hname_address is set to a group, obtain and set the host information from that group.
 static void parse_hname_address_from_group_pair(struct d_resource *res, struct path *path)
 {
 	struct hname_address *ha, *next = NULL;
 	struct d_group_info *group = NULL;
-	struct d_host_info *hi = NULL;
+	struct d_host_info *hi = NULL, *selected;
 	struct d_group_info *local_group = NULL;
 	int count = 0;
 
@@ -353,18 +352,22 @@ static void parse_hname_address_from_group_pair(struct d_resource *res, struct p
 		group = find_group_info_or_invalid(res, ha->group);
 		if(!group)	
 			continue; 
+		selected = NULL;
 		for_each_host_link(hi, &group->members, group_link) {
-			const char *on_name = STAILQ_FIRST(&hi->on_hosts)->name;
-			// BSR-1409
+			bool is_local = hostname_in_list(hostname, &hi->on_hosts);
 			if(!hi->address.addr && ha->address.addr) {
 				hi->address = ha->address;
 				hi->address.is_hname_address = 1;
 			} else {
 				hi->address.is_hname_address = 0;
 			}
-			if (ha->host_info && strcmp(hostname, on_name)) 
-				continue;
-			hanme_set_host_config(ha, hi);
+			if (!selected || is_local)
+				selected = hi;
+		}
+		/* Apply only the selected member, not intermediate members' proxy
+		 * or public-address values when the local member is listed later. */
+		if (selected) {
+			hanme_set_host_config(ha, selected);
 			ha->group = group->name;
 			if (ha->proxy)
 				ha->proxy->group = group->name;
@@ -386,13 +389,178 @@ static void parse_hname_address_from_group_pair(struct d_resource *res, struct p
 	}
 }
 
+/* keep one connection/node-id and add alternative HA endpoints.
+ * Only the local member is a bind address; the peer group supplies candidates.
+ * Generated paths are runtime-only, so dump retains the original declaration.
+ */
+static bool group_path_address_equal(struct d_address *a, struct d_address *b)
+{
+	unsigned long a_port, b_port;
+	char *end;
+
+	if (!a || !b || !a->addr || !a->af || !a->port ||
+	    !b->addr || !b->af || !b->port || strcmp(a->af, b->af))
+		return false;
+
+	errno = 0;
+	a_port = strtoul(a->port, &end, 10);
+	if (errno || end == a->port || *end || a_port > 65535)
+		return false;
+	errno = 0;
+	b_port = strtoul(b->port, &end, 10);
+	if (errno || end == b->port || *end || b_port > 65535 || a_port != b_port)
+		return false;
+
+	if (!strcmp(a->af, "ipv4")) {
+		struct in_addr a_addr, b_addr;
+
+		if (inet_pton(AF_INET, a->addr, &a_addr) == 1 &&
+		    inet_pton(AF_INET, b->addr, &b_addr) == 1)
+			return !memcmp(&a_addr, &b_addr, sizeof(a_addr));
+	}
+
+	if (!strcmp(a->af, "ipv6")) {
+		struct in6_addr a_addr, b_addr;
+		const char *a_scope = strchr(a->addr, '%');
+		const char *b_scope = strchr(b->addr, '%');
+		char a_ip[INET6_ADDRSTRLEN], b_ip[INET6_ADDRSTRLEN];
+		size_t a_len = a_scope ? (size_t)(a_scope - a->addr) : strlen(a->addr);
+		size_t b_len = b_scope ? (size_t)(b_scope - b->addr) : strlen(b->addr);
+
+		if (a_len < sizeof(a_ip) && b_len < sizeof(b_ip)) {
+			memcpy(a_ip, a->addr, a_len);
+			a_ip[a_len] = '\0';
+			memcpy(b_ip, b->addr, b_len);
+			b_ip[b_len] = '\0';
+			if (inet_pton(AF_INET6, a_ip, &a_addr) == 1 &&
+			    inet_pton(AF_INET6, b_ip, &b_addr) == 1 &&
+			    !memcmp(&a_addr, &b_addr, sizeof(a_addr))) {
+				if (!a_scope || !b_scope)
+					return a_scope == b_scope;
+				return !strcmp(a_scope, b_scope);
+			}
+		}
+	}
+
+	/* Preserve exact comparison for non-IP families and malformed literals. */
+	return !strcmp(a->addr, b->addr);
+}
+
+static bool group_path_exists(struct connection *conn, struct path *candidate,
+			      struct d_host_info *local_host)
+{
+	struct path *path;
+	struct hname_address *a = STAILQ_FIRST(&candidate->hname_address_pairs);
+	struct hname_address *b = STAILQ_NEXT(a, link);
+	struct hname_address *local, *peer;
+
+	local = a->host_info == local_host ? a : b;
+	peer = local == a ? b : a;
+	for_each_path(path, &conn->paths) {
+		struct hname_address *x = STAILQ_FIRST(&path->hname_address_pairs);
+		struct hname_address *y = x ? STAILQ_NEXT(x, link) : NULL;
+		struct hname_address *other_local, *other_peer;
+
+		if (!y || !x->host_info || !y->host_info)
+			continue;
+		other_local = x->host_info == local_host ? x : y;
+		other_peer = other_local == x ? y : x;
+		/* Kernel paths use the local bind address and effective peer address.
+		 * Different private addresses can still share a public endpoint. */
+		if (group_path_address_equal(&local->address, &other_local->address) &&
+		    group_path_address_equal(effective_host_address(peer), effective_host_address(other_peer)))
+			return true;
+	}
+	return false;
+}
+
+static void expand_group_paths(struct d_resource *res, struct connection *conn,
+			       struct path *source)
+{
+	struct hname_address *ha, *peer = NULL;
+	struct d_group_info *group;
+	struct d_host_info *member;
+	bool have_local = false;
+
+	STAILQ_FOREACH(ha, &source->hname_address_pairs, link) {
+		if (!ha->host_info)
+			return; /* Legacy bsrsetup show can omit the remote host section. */
+		if (ha->host_info == res->me)
+			have_local = true;
+		else if (ha->group)
+			peer = ha;
+	}
+	/* An explicit group address denotes a single, shared endpoint. */
+	if (!have_local || !peer || peer->parsed_address)
+		return;
+	group = find_group_info_or_invalid(res, peer->group);
+	if (!group)
+		return;
+
+	for_each_host_link(member, &group->members, group_link) {
+		struct path *path;
+		struct hname_address *copy;
+
+		if (member == peer->host_info)
+			continue;
+		path = alloc_path();
+		path->config_line = source->config_line;
+		path->implicit = source->implicit;
+		path->group_generated = 1;
+		STAILQ_FOREACH(ha, &source->hname_address_pairs, link) {
+			copy = alloc_hname_address();
+			*copy = *ha;
+			if (ha == peer) {
+				copy->host_info = member;
+				copy->name = STAILQ_FIRST(&member->on_hosts)->name;
+				copy->address = member->address;
+				if (ha->parsed_port)
+					copy->address.port = ha->address.port;
+				/* Host inheritance shares the address strings. Preserve an
+				 * explicit endpoint, just as an explicit proxy is preserved. */
+				if (!ha->public_address.addr ||
+				    ha->public_address.addr == ha->host_info->public_address.addr)
+					copy->public_address = member->public_address;
+				if (ha->proxy == ha->host_info->proxy_compat_only)
+					copy->proxy = member->proxy_compat_only;
+			}
+			insert_tail(&path->hname_address_pairs, copy);
+		}
+		_set_host_info_in_host_address_pairs(res, conn, path);
+		if (group_path_exists(conn, path, res->me)) {
+			while ((copy = STAILQ_FIRST(&path->hname_address_pairs))) {
+				STAILQ_REMOVE_HEAD(&path->hname_address_pairs, link);
+				free(copy);
+			}
+			free(path);
+		} else {
+			bool has_proxy = false;
+			STAILQ_FOREACH(copy, &path->hname_address_pairs, link)
+				has_proxy |= copy->proxy != NULL;
+			if (has_proxy) {
+				err("resource %s, group %s: distinct member addresses require direct connections\n",
+				    res->name, group->name);
+				config_valid = 0;
+				while ((copy = STAILQ_FIRST(&path->hname_address_pairs))) {
+					STAILQ_REMOVE_HEAD(&path->hname_address_pairs, link);
+					free(copy);
+				}
+				free(path);
+				return;
+			}
+			insert_tail(&conn->paths, path);
+		}
+	}
+}
+
 static void set_host_info_in_host_address_pairs(struct d_resource *res, struct connection *conn)
 {
 	struct path *path;
 
 	for_each_path(path, &conn->paths) {
-		// BSR-1409
 		parse_hname_address_from_group_pair(res, path);
+		if (!config_valid)
+			return;
 		_set_host_info_in_host_address_pairs(res, conn, path);
 	}
 }
@@ -409,7 +577,6 @@ static bool test_proxy_on_host(struct d_resource* res, struct d_host_info *host)
 				if (!ha->proxy)
 					continue;
 				if (ha->host_info == host) {
-					// BSR-1409
 					if(!hostname_in_list(hostname, &ha->proxy->on_hosts)) {
 						if(ha->proxy->group) {
 							struct d_group_info *group = find_group_info_by_name(res, ha->proxy->group);
@@ -430,7 +597,6 @@ static bool test_proxy_on_host(struct d_resource* res, struct d_host_info *host)
 	return false;
 }
 
-// BSR-859
 void create_node_name_options(struct d_host_info *host)
 {
 	char *value;
@@ -447,7 +613,6 @@ void create_node_name_options(struct d_host_info *host)
 	insert_head(&host->node_options, new_opt(strdup("node-name"), strdup(value)));
 }
 
-// BSR-1409
 void create_node_group_options(struct d_host_info *host)
 {
 	char *value;
@@ -516,7 +681,6 @@ void set_me_in_resource(struct d_resource* res, int match_on_proxy)
 		res->me = host;
 
 		create_node_name_options(res->me);
-		// BSR-1409
 		create_node_group_options(res->me);
 		
 		CLI_TRAC_LOG(false, "res->me(%s)", host->lower ? host->lower->name : names_to_str(&host->on_hosts));
@@ -526,7 +690,7 @@ void set_me_in_resource(struct d_resource* res, int match_on_proxy)
 		}
 	}
 
-	// DW-889 The host is invalid, find it in running_config.
+	// The host is invalid, find it in running_config.
 	if (!res->me) {
 		struct d_resource* running;
 		running = running_res_by_name(res->name, false);
@@ -550,6 +714,15 @@ void set_me_in_resource(struct d_resource* res, int match_on_proxy)
 		struct path *path;
 		struct hname_address *h = NULL;
 
+		/* Expand only after local host selection, including floating and
+		 * stacked resources, so all candidates use the same local host. */
+		for_each_path(path, &conn->paths) {
+			if (!path->group_generated)
+				expand_group_paths(res, conn, path);
+			if (!config_valid)
+				return;
+		}
+
 		for_each_path(path, &conn->paths) {
 			STAILQ_FOREACH(h, &path->hname_address_pairs, link) {
 				if (h->host_info == res->me)
@@ -560,7 +733,6 @@ void set_me_in_resource(struct d_resource* res, int match_on_proxy)
 				h->used_as_me = 1;
 				if (!path->my_address)
 					path->my_address = h->address.addr ? &h->address : &res->me->address;
-				// BSR-1514
                 if(!path->my_public_address) {
                     if(h->public_address.addr)
                         path->my_public_address = &h->public_address;
@@ -625,14 +797,12 @@ static void set_peer_in_connection(struct d_resource* res, struct connection *co
 				host_info = find_host_info_by_name(res, candidate->name);
 				conn->peer = host_info;
 			}
-			// BSR-1433
 			if(candidate->address.addr)
 				path->peer_address = candidate->public_address.addr ? &candidate->public_address : &candidate->address;
 			else 
 				path->peer_address = host_info->public_address.addr ? &host_info->public_address : &host_info->address;
 			
 			path->peer_proxy = candidate->proxy;
-			// BSR-1514
 			if(path->my_proxy)
 				path->connect_to = path->my_proxy->public_inside.addr ? &path->my_proxy->public_inside : &path->my_proxy->inside;
 			else 
@@ -658,7 +828,6 @@ void create_implicit_net_options(struct connection *conn)
 	if (conn->name) {
 		value = conn->name;
 	} else if (conn->peer) {
-		// BSR-1522
 		if(conn->peer->group)
 			value = conn->peer->group;
 		else 
@@ -678,7 +847,6 @@ void create_peer_node_name_options(struct connection *conn)
 	}
 
 	if (conn->peer) {
-		// BSR-1522
 		if(conn->peer->group)
 			value = conn->peer->group;
 		else if (conn->peer->node_name)
@@ -693,7 +861,6 @@ void create_peer_node_name_options(struct connection *conn)
 	insert_head(&conn->net_options, new_opt(strdup("peer-node-name"), strdup(value)));
 }
 
-// BSR-1409
 void create_peer_node_group_options(struct connection *conn)
 {
 	char *value;
@@ -760,9 +927,7 @@ void set_peer_in_resource(struct d_resource* res, int peer_required)
 			if (!path->peer_address)
 				peers_addrs_set = 0;
 		}
-		// BSR-859
 		create_peer_node_name_options(conn);
-		// BSR-1409
 		create_peer_node_group_options(conn);
 		create_implicit_net_options(conn);
 	}
@@ -807,7 +972,7 @@ void set_disk_in_res(struct d_resource *res)
 				if (b->device)
 					m_asprintf(&a->disk, "%s", b->device);
 				else
-					// BSR-386 rename to be the same as name of major device due to pvcreate error
+					// rename to be the same as name of major device due to pvcreate error
 					m_asprintf(&a->disk, "/dev/bsr%u", b->device_minor);
 				/* stacked implicit volumes need internal meta data, too */
 				if (!a->meta_disk)
@@ -1023,7 +1188,6 @@ static void create_implicit_connections(struct d_resource *res)
 	path->implicit = 1;
 	insert_tail(&conn->paths, path);
 
-	// BSR-1409
 	for_each_group(group_info, &res->all_groups) {
 		bool found_local = false;
 		if(group_info) {
@@ -1037,7 +1201,7 @@ static void create_implicit_connections(struct d_resource *res)
 			for_each_host_link(host_info, &group_info->members, group_link) {
 				if (found_local)
 					continue;
-				if (!strcmp(hostname, STAILQ_FIRST(&host_info->on_hosts)->name)) {
+				if (hostname_in_list(hostname, &host_info->on_hosts)) {
 					ha = alloc_hname_address();
 					hanme_set_host_config(ha, host_info);
 					ha->group = group_info->name;
@@ -1070,7 +1234,6 @@ static void create_implicit_connections(struct d_resource *res)
 	}
 
 	for_each_host(host_info, &res->all_hosts) {
-		// BSR-1409
 		if(host_info->group)
 			continue;
 
@@ -1117,17 +1280,17 @@ static void create_connections_from_mesh(struct d_resource *res, struct mesh *me
 	struct d_host_info *hi1, *hi2;
 	struct d_group_info *gi;
 
-	// BSR-1409 if a group does not have its own host set up, another host belonging to that group is added
+	// if a group does not have its own host set up, another host belonging to that group is added
 	for_each_group(gname, &mesh->groups) {
 		gi = find_group_info_or_invalid(res, gname->name);
 		if (!gi)
 			return;
 		hi2 = NULL;
 		for_each_host_link(hi1, &gi->members, group_link) {
-			if (hi2 && strcmp(hostname, STAILQ_FIRST(&hi1->on_hosts)->name)) 
+			if (hi2 && !hostname_in_list(hostname, &hi1->on_hosts))
 				continue;
 			hi2 = hi1;
-			if(!strcmp(hostname, STAILQ_FIRST(&hi1->on_hosts)->name))
+			if(hostname_in_list(hostname, &hi1->on_hosts))
 				break;
 		}
 		
@@ -1223,7 +1386,6 @@ static struct hname_address *find_hname_addr_in_res(struct d_resource *res, stru
 	struct path *path;
 	struct d_address *addr = NULL;
 
-	// BSR-1713
 	if(address_type == 0)
 		addr = effective_host_address(ha1);
 	else if(address_type == 1)
@@ -1236,14 +1398,13 @@ static struct hname_address *find_hname_addr_in_res(struct d_resource *res, stru
 			STAILQ_FOREACH(ha, &path->hname_address_pairs, link) {
 				struct d_address *addr2;
 				
-				// BSR-1713
 				addr2 = effective_host_address(ha);
 				if (addresses_equal(addr, addr2))
 					return ha;
 
 				if(ha1->host_info->proxy_compat_only) {
 					if(is_same_res && !strcmp(ha1->name, ha->name)) {
-						// BSR-167 compare the inside proxy with the outside proxy
+						// compare the inside proxy with the outside proxy
 						// address_type(1) : inside proxy
 						if(address_type == 1) {
 							addr2 = &ha->host_info->proxy_compat_only->outside;
@@ -1297,12 +1458,11 @@ static void check_addr_conflict(void *addrtree_root, struct resources *resources
 				STAILQ_FOREACH(ha1, &path->hname_address_pairs, link) {
 					int j = 0;
 
-					// BSR-1713
 					addr[i] = effective_host_address(ha1);
 					if (addr[i]->is_local_address)
 						continue;
 
-					// BSR-167 includes proxy in duplicates of network information checks.
+					// includes proxy in duplicates of network information checks.
 					if(ha1->host_info->proxy_compat_only) {
 						in_proxy[i] = &ha1->host_info->proxy_compat_only->inside;
 						out_proxy[i] = &ha1->host_info->proxy_compat_only->outside;
@@ -1350,7 +1510,7 @@ static void check_addr_conflict(void *addrtree_root, struct resources *resources
 								ha1->conflicts = 1;
 								config_valid = 0;
 							}
-							// BSR-167 check duplication of node and proxy network information in same resource
+							// check duplication of node and proxy network information in same resource
 							else if(j != 0) {
 								CLI_ERRO_LOG_STDERR(false, "%s:%d: in resource %s"
 									"    %s:%s:%s is also used in proxy section %s:%d (resource %s)\n",
@@ -1485,47 +1645,39 @@ void post_parse(struct resources *resources, enum pp_flags flags)
 		struct d_group_info *group;
 		struct d_host_info *first_host;
 
-		// BSR-1433
+		/* an HA group is one logical peer, including metadata. */
 		for_each_group(group, &res->all_groups) {
-			first_host = NULL;
+			first_host = STAILQ_FIRST(&group->members);
 			for_each_host_link(host, &group->members, group_link) {
-				if(NULL == first_host) {
-					first_host = host;
-					continue;
-				}
-
-				if(!(((NULL != first_host->address.addr && NULL != host->address.addr) &&
-					!strcmp(first_host->address.addr, host->address.addr)) ||
-					(NULL == first_host->address.addr && NULL == host->address.addr))) {
-					err("resource %s, on %s { ... }: "
-						"%s address is not equal\n",
-						res->name, names_to_str(&first_host->on_hosts), names_to_str(&host->on_hosts));
+				if (!!first_host->public_address.addr != !!host->public_address.addr ||
+				    (first_host->public_address.addr &&
+				     !group_path_address_equal(&first_host->public_address,
+							       &host->public_address))) {
+					err("resource %s, group %s: members must either all omit public-address "
+					    "or use the same public-address endpoint\n",
+					    res->name, group->name);
 					config_valid = 0;
 					break;
 				}
-					
-				if(!(((NULL != first_host->public_address.addr && NULL != host->public_address.addr) &&
-					!strcmp(first_host->public_address.addr, host->public_address.addr)) ||
-					(NULL == first_host->public_address.addr && NULL == host->public_address.addr))) {
-					err("resource %s, on %s { ... }: "
-						"%s public-address is not equal\n",
-						res->name, names_to_str(&first_host->on_hosts), names_to_str(&host->on_hosts));
+				if (!first_host->node_id || !host->node_id ||
+				    strcmp(first_host->node_id, host->node_id)) {
+					err("resource %s, group %s: members must have the same explicit node-id\n",
+					    res->name, group->name);
 					config_valid = 0;
-					break;
 				}
-
 			}
 		}
 
 		for_each_host(host, &res->all_hosts) {
 			struct d_volume *vol;
 
-			// BSR-1409 check if the node ID is duplicated.
+			// check if the node ID is duplicated.
 			struct d_host_info *check_host;
 			for_each_host(check_host, &res->all_hosts) {
 				if(host == check_host)
 					continue;
-				if(strcmp(host->node_id, check_host->node_id))
+				if (!host->node_id || !check_host->node_id ||
+				    strcmp(host->node_id, check_host->node_id))
 					continue;
 				if(host->group && check_host->group) {
 					if(!strcmp(host->group, check_host->group))
@@ -1587,9 +1739,8 @@ void post_parse(struct resources *resources, enum pp_flags flags)
 		}
 	}
 
-	if (config_valid && !global_options.disable_ip_verification) {
-		check_addr_conflict(addrtree, resources);
-	}
+	if (!config_valid)
+		return;
 
 	/* Needs "on_hosts" and host->lower already set */
 	for_each_resource(res, resources)
@@ -1600,6 +1751,14 @@ void post_parse(struct resources *resources, enum pp_flags flags)
 	for_each_resource(res, resources)
 		if (res->stacked_on_one)
 			set_me_in_resource(res, flags & MATCH_ON_PROXY);
+
+	if (!config_valid)
+		return;
+
+	/* Include the alternatives generated after local host selection. */
+	if (!global_options.disable_ip_verification) {
+		check_addr_conflict(addrtree, resources);
+	}
 
 	// Needs "me" set already
 	for_each_resource(res, resources)
@@ -1707,7 +1866,7 @@ void expand_common(void)
 				}
 
 				if (!vol->device)
-					// BSR-386 rename to be the same as name of major device due to pvcreate error
+					// rename to be the same as name of major device due to pvcreate error
 					m_asprintf(&vol->device, "/dev/bsr%u",
 						   vol->device_minor);
 			}
@@ -1726,7 +1885,6 @@ void expand_common(void)
 			expand_opts(res, &proxy_options_ctx, &template->proxy_options, &res->proxy_options);
 			expand_opts(res, &handlers_ctx, &template->handlers, &res->handlers);
 			expand_opts(res, &resource_options_ctx, &template->res_options, &res->res_options);
-			// BSR-718
 			expand_opts(res, &node_options_ctx, &template->node_options, &res->node_options);
 
 			if (template->stacked_timeouts)
@@ -1734,14 +1892,12 @@ void expand_common(void)
 
 			expand_opts(res, &wildcard_ctx, &template->proxy_plugins, &res->proxy_plugins);
 
-			// BSR-1635
 			expand_userdata(&template->userdata, &res->userdata);
 		}
 
 		/* now that common disk options (if any) have been propagated to the
 		 * resource level, further propagate them to the volume level. */
 		for_each_host(h, &res->all_hosts) {
-			// BSR-718
 			expand_opts(res, &node_options_ctx, &res->node_options, &h->node_options);
 			for_each_volume(vol, &h->volumes) {
 				expand_opts(res, &disk_options_ctx, &res->disk_options, &vol->disk_options);

@@ -79,7 +79,7 @@ bool alloc_bab(struct bsr_connection* connection, struct net_conf* nconf)
 #ifdef _WIN_SEND_BUF
 			ring = (ring_buffer*)ExAllocatePoolWithTag(NonPagedPool|POOL_RAISE_IF_ALLOCATION_FAILURE, (size_t)sz, '0ASB'); //POOL_RAISE_IF_ALLOCATION_FAILURE flag is required for big pool
 #else // _LIN_SEND_BUF
-			// BSR-453 Exception handling when there is not enough memory available
+			// Exception handling when there is not enough memory available
 			ring = (ring_buffer*)bsr_kvmalloc((size_t)sz, GFP_ATOMIC | __GFP_NOWARN);
 #endif
 			if(!ring) {
@@ -88,7 +88,7 @@ bool alloc_bab(struct bsr_connection* connection, struct net_conf* nconf)
 			}
 			memset(ring, 0, sizeof(ring_buffer));
 			mutex_init(&ring->cs);
-			// DW-1927 Sets the size value when the buffer is allocated.
+			// Sets the size value when the buffer is allocated.
 			ring->length = nconf->sndbuf_size + 1;
 #ifdef _WIN_SEND_BUF
 		} __except(EXCEPTION_EXECUTE_HANDLER) {
@@ -109,7 +109,7 @@ bool alloc_bab(struct bsr_connection* connection, struct net_conf* nconf)
 #ifdef _WIN_SEND_BUF
 			ring = (ring_buffer*)ExAllocatePoolWithTag(NonPagedPool | POOL_RAISE_IF_ALLOCATION_FAILURE, (size_t)sz, '2ASB');
 #else // _LIN_SEND_BUF
-			// BSR-453 Exception handling when there is not enough memory available
+			// Exception handling when there is not enough memory available
 			ring = (ring_buffer*)bsr_kvmalloc((size_t)sz, GFP_ATOMIC | __GFP_NOWARN);
 #endif
 			if(!ring) {
@@ -122,7 +122,7 @@ bool alloc_bab(struct bsr_connection* connection, struct net_conf* nconf)
 			}
 			memset(ring, 0, sizeof(ring_buffer));
 			mutex_init(&ring->cs);
-			// DW-1927 Sets the size value when the buffer is allocated.
+			// Sets the size value when the buffer is allocated.
 			ring->length = CONTROL_BUFF_SIZE + 1;
 #ifdef _WIN_SEND_BUF
 		} __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -168,7 +168,7 @@ void destroy_packet_list(struct bsr_connection* connection)
 
 void destroy_bab(struct bsr_connection* connection)
 {
-	// BSR-879 removed unsent packet information
+	// removed unsent packet information
 	destroy_packet_list(connection);
 
 	kvfree2(connection->ptxbab[DATA_STREAM]);
@@ -214,7 +214,7 @@ ring_buffer *create_ring_buffer(struct bsr_connection* connection, char *name, s
 #ifdef _WIN_SEND_BUF
 		ring->static_big_buf = (char *) ExAllocatePoolWithTag(NonPagedPool, MAX_ONETIME_SEND_BUF, '1ASB');
 #else
-		// BSR-453 Exception handling when there is not enough memory available
+		// Exception handling when there is not enough memory available
 		ring->static_big_buf = (char *)bsr_kvmalloc(MAX_ONETIME_SEND_BUF, GFP_ATOMIC | __GFP_NOWARN);
 #endif
 		if (!ring->static_big_buf) {
@@ -255,7 +255,6 @@ signed long long get_ring_buffer_size(ring_buffer *ring)
 	return s;
 }
 
-// BSR-571
 static void add_packet_list(ring_buffer *ring, const char *data, signed long long write_len)
 {
 	struct p_header80 *h80 = (struct p_header80*)data;
@@ -281,7 +280,7 @@ static void add_packet_list(ring_buffer *ring, const char *data, signed long lon
 		if (!temp) {
 			struct send_buf_packet_info *packet_info, *tmp;
 			bsr_warn(91, BSR_LC_MEMORY, NO_OBJECT, "Failed to allocate memory initialize packet info in send buffer");
-			// BSR-571 if packet list add fails, it is not guaranteed that the current list is sequential, so all are initialized.
+			// if packet list add fails, it is not guaranteed that the current list is sequential, so all are initialized.
 			memset(ring->packet_cnt, 0, sizeof(ring->packet_cnt));
 			memset(ring->packet_size, 0, sizeof(ring->packet_size));
 			list_for_each_entry_safe_ex(struct send_buf_packet_info, packet_info, tmp, &ring->packet_list, list) {
@@ -332,8 +331,8 @@ signed long long write_ring_buffer(struct bsr_transport *transport, enum bsr_str
 		int loop = 0;
 
 		LeaveCriticalSection(&ring->cs);
-		// DW-764 remove debug print "kocount" when congestion is not occurred.
-		// BSR-983 removes a function to retry with kocount (bsr_stream_send_timed_out())
+		// remove debug print "kocount" when congestion is not occurred.
+		// removes a function to retry with kocount (bsr_stream_send_timed_out())
 		for (loop = 0; loop < retry; loop++) {
 			struct bsr_tcp_transport *tcp_transport;
 
@@ -387,7 +386,6 @@ $GO_BUFFERING:
 		ring->write_pos += len;
 		ring->write_pos %= ring->length;
 
-		// BSR-571
 		add_packet_list(ring, data, len);
 	}
 	else {
@@ -424,7 +422,7 @@ bool read_ring_buffer(ring_buffer *ring, char *data, signed long long* pLen)
  
 	tx_sz = (ringbuf_size > MAX_ONETIME_SEND_BUF) ? MAX_ONETIME_SEND_BUF : ringbuf_size;
 
-	// BSR-1116 wait for a specified size or time to minimize the performance degradation caused by the transfer callback completion.
+	// wait for a specified size or time to minimize the performance degradation caused by the transfer callback completion.
 #ifdef _WIN_SEND_BUF
 	if (stream == DATA_STREAM && protocol == BSR_PROT_A) {
 		if (*retry_timestamp == 0 && tx_sz < (MAX_ONETIME_SEND_BUF / 10)) {
@@ -455,7 +453,6 @@ bool read_ring_buffer(ring_buffer *ring, char *data, signed long long* pLen)
 	ring->sk_wmem_queued = (ring->write_pos - ring->read_pos + ring->length) % ring->length;
 	*pLen = tx_sz;
 
-	// BSR-571
 	remove_packet_list(ring, tx_sz);
 	LeaveCriticalSection(&ring->cs);
 	
@@ -538,7 +535,6 @@ int do_send(struct bsr_transport *transport, bsr_stream stream, struct socket *s
 		long long tx_sz = 0;
 		int offset = 0;
 
-		// BSR-1116
 		ret = read_ring_buffer(bab, bab->static_big_buf, &tx_sz, stream, &try_timestamp, protocol);
 		if (ret == 2) {
 			msleep(1);
@@ -551,18 +547,17 @@ int do_send(struct bsr_transport *transport, bsr_stream stream, struct socket *s
 #ifndef _WIN64
 		BUG_ON_UINT32_OVER(tx_sz);
 #endif
-		// BSR-983
 		transport->ko_count[stream] = transport->net_conf->ko_count;
 
 		while (tx_sz > 0) {
 #if 0
-			// DW-1095 SendAsync is only used on Async mode (adjust retry_count) 
+			// SendAsync is only used on Async mode (adjust retry_count)
 			//ret = SendAsync(socket, bab->static_big_buf, tx_sz, 0, timeout, NULL, 0);
 #endif
 			ret = Send(socket, bab->static_big_buf + offset, (ULONG)tx_sz, 0, timeout, NULL, transport, 0);
 			if (ret < 0) {
 				if (ret == -EAGAIN) {
-					// BSR-983 limit resend to the following functions when sending send buffer data
+					// limit resend to the following functions when sending send buffer data
 					if (!bsr_stream_send_timed_out(transport, stream))
 						continue;
 				}
@@ -598,7 +593,6 @@ static int do_send(struct bsr_transport *transport, bsr_stream stream, struct so
 			break;
 		}
 		
-		// BSR-983
 		transport->ko_count[stream] = transport->net_conf->ko_count;
 
 		while(tx_sz > 0) {
@@ -615,7 +609,7 @@ static int do_send(struct bsr_transport *transport, bsr_stream stream, struct so
 
 			if (rv <= 0) {
 				if (rv == -EAGAIN) {
-					// BSR-983 limit resend to the following functions when sending send buffer data
+					// limit resend to the following functions when sending send buffer data
 					if(!bsr_stream_send_timed_out(transport, stream)) 
 						continue;
 				} 
@@ -643,7 +637,6 @@ static int do_send(struct bsr_transport *transport, bsr_stream stream, struct so
 #ifdef _WIN_SEND_BUF
 VOID NTAPI send_buf_thread(PVOID p)
 {
-	// BSR-1322
 	struct bsr_transport *transport = (struct bsr_transport *)p;
 	struct bsr_tcp_transport* tcp_transport = container_of(transport, struct bsr_tcp_transport, transport);
 	struct _buffering_attr *buffering_attr;
@@ -689,7 +682,7 @@ VOID NTAPI send_buf_thread(PVOID p)
 
 		case (STATUS_WAIT_0 + 1) :
 			if (do_send(&tcp_transport->transport, stream, socket, buffering_attr->bab, socket->sk_linux_attr->sk_sndtimeo, &buffering_attr->send_buf_kill_event) < 0) {
-				// BSR-1322 reconnect when an error occurs.
+				// reconnect when an error occurs.
 				struct bsr_connection *connection = container_of(transport, struct bsr_connection, transport);
 				change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD);
 				goto done;
@@ -713,7 +706,6 @@ done:
 int send_buf_thread(void *p);
 int send_buf_thread(void *p)
 {
-	// BSR-1322
 	struct bsr_transport *transport = (struct bsr_transport *)p;
 	struct bsr_tcp_transport* tcp_transport = container_of(transport, struct bsr_tcp_transport, transport);
 	struct socket *socket;
@@ -737,13 +729,12 @@ int send_buf_thread(void *p)
 	wake_up(&buffering_attr->send_buf_thr_start_event);
 
 	while (!buffering_attr->send_buf_kill_event) {
-		// BSR-1386
 		wait_event_interruptible_timeout_ex(buffering_attr->ring_buf_event, test_bit(RING_BUF_EVENT, &buffering_attr->flags), timeo, ret);
-		// BSR-750 fix potential hang when using send buffer in protocol c
+		// fix potential hang when using send buffer in protocol c
 		// RING_BUF_EVENT flag setting race between send_buf_thread() and send_buf()
 		if(test_and_clear_bit(RING_BUF_EVENT, &buffering_attr->flags)) {
 			if (do_send(&tcp_transport->transport, stream, socket, buffering_attr->bab, socket->sk->sk_sndtimeo) < 0) {
-				// BSR-1322 reconnect when an error occurs.
+				// reconnect when an error occurs.
 				struct bsr_connection *connection = container_of(transport, struct bsr_connection, transport);
 				change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD);
 				break;

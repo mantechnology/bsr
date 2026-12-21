@@ -78,7 +78,6 @@
     <para>
           <programlisting format="linespecific">
 global {
-    usage-count yes;
     udev-always-use-vnr;
 }
 resource r0 {

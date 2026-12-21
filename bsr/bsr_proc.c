@@ -39,7 +39,6 @@
 struct proc_dir_entry *bsr_proc;
 #endif
 
-// DW-826
 int bsr_seq_show(struct seq_file *seq, void *v)
 {
 	UNREFERENCED_PARAMETER(v);

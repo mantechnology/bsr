@@ -1,4 +1,3 @@
-// BSR-1521
 /*
  * Check for the presence of blk_queue_max_phys_segments() to determine
  * whether blk_queue_* helper functions are available in this kernel version.

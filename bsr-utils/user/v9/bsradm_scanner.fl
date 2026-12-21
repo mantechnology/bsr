@@ -33,7 +33,7 @@ int include_stack_ptr = 0;
 %option nounput
 
 NUM		[0-9]{1,8}[MKGs]?
-/* BSR-845 error if more than 9 digits*/
+/* error if more than 9 digits*/
 LONG_NUM		[0-9]{9,128}
 SNUMB		[0-9]{1,3}
 IPV4ADDR	({SNUMB}"."){3}{SNUMB}
@@ -41,13 +41,11 @@ HEX4            [0-9a-fA-F]{1,4}
 IPV6ADDR	((({HEX4}":"){0,5}{HEX4})?":"{HEX4}?":"({HEX4}(":"{HEX4}){0,5})?("%"{SPACE_STRING})?)|("::"[fF]{4}":"{IPV4ADDR})
 WS		[ \t\r]
 OPCHAR		[{};\[\]:]
-/* BSR-124 */
 DQSTRING	\"([^\"\\\n]|\\[^\"\n]){0,255}(\\?)\"
 LONG_DQSTRING	\"([^\"\\\n]|\\[^\"\n]){255}.
 ERR_DQSTRING	\"([^\"\\\n]|\\[^\"\n]){0,255}[\\][\n]
 STRING		[a-zA-Z0-9/._-]{1,128}
 LONG_STRING	[a-zA-Z0-9/._-]{129}
-/* BSR-1057 */
 SPACE_STRING [ a-zA-Z0-9/._-]{1,128}
 
 %%
@@ -57,12 +55,12 @@ SPACE_STRING [ a-zA-Z0-9/._-]{1,128}
 {WS}			/* ignore whitespaces */
 {OPCHAR}		{ DP; return yytext[0];			}
 on			{ DP; return TK_ON;			}
-on-windows			{ DP; return TK_ON_WINDOWS;		}	/* BSR-867 */
-on-linux			{ DP; return TK_ON_LINUX;		}	/* BSR-867 */
+on-windows			{ DP; return TK_ON_WINDOWS;		}
+on-linux			{ DP; return TK_ON_LINUX;		}
 stacked-on-top-of	{ DP; return TK_STACKED;		}
 floating		{ DP; return TK_FLOATING;		}
-floating-on-windows		{ DP; return TK_FLOATING_WINDOWS;	}	/* BSR-867 */
-floating-on-linux		{ DP; return TK_FLOATING_LINUX;		}	/* BSR-867 */
+floating-on-windows		{ DP; return TK_FLOATING_WINDOWS;	}
+floating-on-linux		{ DP; return TK_FLOATING_LINUX;		}
 no			{ DP; return TK_NO;			}
 net			{ DP; return TK_NET;			}
 yes			{ DP; return TK_YES;			}
@@ -76,21 +74,21 @@ port			{ DP; return TK_PORT;			}
 proxy			{ DP; return TK_PROXY;			}
 minor			{ DP; return TK_MINOR;			}
 inside			{ DP; return TK_INSIDE;			}
-public-inside	{ DP; return TK_PUBLIC_INSIDE;	}	/* BSR-1514 */
+public-inside	{ DP; return TK_PUBLIC_INSIDE;	}
 volume			{ DP; return TK_VOLUME;			}
 cmd-timeout-short	{ DP; return TK_CMD_TIMEOUT_SHORT;	}
 cmd-timeout-medium	{ DP; return TK_CMD_TIMEOUT_MEDIUM;	}
 cmd-timeout-long	{ DP; return TK_CMD_TIMEOUT_LONG;	}
 syncer			{ DP; return TK_SYNCER;			}
 device			{ DP; return TK_DEVICE;			}
-hostname		{ DP; return TK_HOSTNAME;       }	/* BSR-1387 used as a hostname alias and not dynamically applied. */
+hostname		{ DP; return TK_HOSTNAME;       }	/* used as a hostname alias and not dynamically applied. */
 global			{ DP; return TK_GLOBAL;			}
 common			{ DP; return TK_COMMON;			}
 options			{ DP; return TK_OPTIONS;		}
 outside			{ DP; return TK_OUTSIDE;		}
-public-outside  { DP; return TK_PUBLIC_OUTSIDE;	}	/* BSR-1514 */
+public-outside  { DP; return TK_PUBLIC_OUTSIDE;	}
 address			{ DP; return TK_ADDRESS;		}
-public-address		{ DP; return TK_PUBLIC_ADDRESS;			}	/* BSR-1433 */
+public-address		{ DP; return TK_PUBLIC_ADDRESS;			}
 startup			{ DP; return TK_STARTUP;		}
 include			{ DP; return TK_INCLUDE;		}
 handlers		{ DP; return TK_HANDLER;		}
@@ -104,16 +102,16 @@ resource		{ DP; return TK_RESOURCE;		}
 meta-disk		{ DP; return TK_META_DISK;		}
 flexible-meta-disk	{ DP; return TK_FLEX_META_DISK;		}
 node-id			{ DP; return TK_NODE_ID;		}
-node-name			{ DP; CP; return TK_NODE_NAME;		}	/* BSR-859 */
-group		{ DP; return TK_GROUP;     }	/* BSR-1409 */
-groups		{ DP; return TK_GROUPS;     }	/* BSR-1409 */
-_peer_node_group		{ DP; return TK__PEER_NODE_GROUP;     }	/* BSR-1409 */
-userdata			{ DP; return TK_USERDATA;		} /* BSR-1635 */
+node-name			{ DP; CP; return TK_NODE_NAME;		}
+group		{ DP; return TK_GROUP;     }
+groups		{ DP; return TK_GROUPS;     }
+_peer_node_group		{ DP; return TK__PEER_NODE_GROUP;     }
+userdata			{ DP; return TK_USERDATA;		}
 usage-count 		{ DP; return TK_USAGE_COUNT;		}
 _this_host 		{ DP; return TK__THIS_HOST;		}
 _remote_host 		{ DP; return TK__REMOTE_HOST;		}
 _peer_node_id 		{ DP; return TK__PEER_NODE_ID;		}
-_peer_node_name 	{ DP; return TK__PEER_NODE_NAME;		}	/* BSR-859 */
+_peer_node_name 	{ DP; return TK__PEER_NODE_NAME;		}
 _is_standalone		{ DP; return TK__IS_STANDALONE;		}
 template-file		{ DP; return TK_TEMPLATE_FILE;		}
 path			{ DP; return TK_PATH;			}

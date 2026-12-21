@@ -114,7 +114,7 @@ GENL_struct(BSR_NLA_DISK_CONF, 3, disk_conf,
 
 	__u32_field_def(6, BSR_GENLA_F_MANDATORY,	on_io_error, BSR_ON_IO_ERROR_DEF)
 	/*__u32_field_def(7, BSR_GENLA_F_MANDATORY,	fencing_policy, BSR_FENCING_DEF)*/
-	__u32_field_def(8, BSR_GENLA_F_MANDATORY,	max_passthrough_count, BSR_MAX_PASSTHROUGH_COUNT_DEF) // BSR-720 
+	__u32_field_def(8, BSR_GENLA_F_MANDATORY,	max_passthrough_count, BSR_MAX_PASSTHROUGH_COUNT_DEF)
 	__s32_field_def(9,	BSR_GENLA_F_MANDATORY,	resync_after, BSR_MINOR_NUMBER_DEF)
 	__u32_field_def(10,	BSR_GENLA_F_MANDATORY,	al_extents, BSR_AL_EXTENTS_DEF)
 
@@ -129,7 +129,7 @@ GENL_struct(BSR_NLA_DISK_CONF, 3, disk_conf,
 	__flg_field_def(23,     0 /* OPTIONAL */,	al_updates, BSR_AL_UPDATES_DEF)
 	__flg_field_def(24,     0 /* OPTIONAL */,       discard_zeroes_if_aligned, BSR_DISCARD_ZEROES_IF_ALIGNED_DEF)
 	__flg_field_def(26, 0 /* OPTIONAL */, disable_write_same, BSR_DISABLE_WRITE_SAME_DEF)
-	__flg_field_def(27, 0 /* OPTIONAL */, force_attach, false) // BSR-1648
+	__flg_field_def(27, 0 /* OPTIONAL */, force_attach, false)
 )
 
 GENL_struct(BSR_NLA_RESOURCE_OPTS, 4, res_opts,
@@ -142,19 +142,18 @@ GENL_struct(BSR_NLA_RESOURCE_OPTS, 4, res_opts,
 	__u32_field_def(7,	BSR_GENLA_F_MANDATORY, twopc_retry_timeout, BSR_TWOPC_RETRY_TIMEOUT_DEF)
 	__u32_field_def(8,	0 /* OPTIONAL */,	peer_ack_delay, BSR_PEER_ACK_DELAY_DEF)
 	__u32_field_def(9,	0 /* OPTIONAL */,	auto_promote_timeout, BSR_AUTO_PROMOTE_TIMEOUT_DEF)
-	// BSR-231 nr_requests is sufficient for int variables and better to operate with atmoic_t variables.
+	// nr_requests is sufficient for int variables and better to operate with atmoic_t variables.
 	__s32_field_def(10,	0 /* OPTIONAL */, nr_requests, BSR_NR_REQUESTS_DEF)
 	__s32_field_def(11, 0 /* OPTIONAL */, quorum, BSR_QUORUM_DEF)
 	__u32_field_def(12, 0 /* OPTIONAL */, on_no_quorum, BSR_ON_NO_QUORUM_DEF)
-	__s32_field_def(13, 0 /* OPTIONAL */, max_req_write_cnt, BSR_MAX_REQ_WRITE_CNT_DEF)	// DW-1200 request buffer maximum size
-	__u32_field_def(14, 0 /* OPTIONAL */, max_req_write_MB, BSR_MAX_REQ_WRITE_MB_DEF)		// DW-1925
-	__u32_field_def(15, 0 /* OPTIONAL */, on_req_write_congestion, BSR_ON_REQ_WRITE_CONGESTION_DEF)	// DW-1925
-	// BSR-1116
+	__s32_field_def(13, 0 /* OPTIONAL */, max_req_write_cnt, BSR_MAX_REQ_WRITE_CNT_DEF)	// request buffer maximum size
+	__u32_field_def(14, 0 /* OPTIONAL */, max_req_write_MB, BSR_MAX_REQ_WRITE_MB_DEF)
+	__u32_field_def(15, 0 /* OPTIONAL */, on_req_write_congestion, BSR_ON_REQ_WRITE_CONGESTION_DEF)
 	__u64_field_def(16, BSR_GENLA_F_MANDATORY, accelbuf_size, BSR_ACCELBUF_SIZE_DEF)
-	// BSR-1145
 	__u64_field_def(17, BSR_GENLA_F_MANDATORY, max_accelbuf_blk_size, BSR_MAX_ACCELBUF_BLK_SIZE_DEF)
-	// BSR-1392
 	__flg_field_def(18, BSR_GENLA_F_MANDATORY, persist_role, BSR_PERSIST_ROLE_DEF)
+	/* opaque local configuration, never sent to replication peers. */
+	__str_field_def(19, BSR_GENLA_F_MANDATORY, userdata, BSR_USERDATA_SIZE)
 )
 
 GENL_struct(BSR_NLA_NET_CONF, 5, net_conf,
@@ -169,7 +168,6 @@ GENL_struct(BSR_NLA_NET_CONF, 5, net_conf,
 	__u32_field_def(9,	BSR_GENLA_F_MANDATORY,	ping_int, BSR_PING_INT_DEF)
 	__u32_field_def(10,	BSR_GENLA_F_MANDATORY,	ping_timeo, BSR_PING_TIMEO_DEF)
 	//__u32_field_def(11,	BSR_GENLA_F_MANDATORY,	sndbuf_size, BSR_SNDBUF_SIZE_DEF)
-	// BSR-989
 	__u64_field_def(11, BSR_GENLA_F_MANDATORY, sndbuf_size, BSR_SNDBUF_SIZE_DEF)
 	//__u64_field(11,	DRBD_GENLA_F_MANDATORY,	sndbuf_size)
 	__u32_field_def(12,	BSR_GENLA_F_MANDATORY,	rcvbuf_size, BSR_RCVBUF_SIZE_DEF)
@@ -193,21 +191,18 @@ GENL_struct(BSR_NLA_NET_CONF, 5, net_conf,
 	__flg_field_def(33, 0 /* OPTIONAL */,	csums_after_crash_only, BSR_CSUMS_AFTER_CRASH_ONLY_DEF)
 	__u32_field_def(34, 0 /* OPTIONAL */, sock_check_timeo, BSR_SOCKET_CHECK_TIMEO_DEF)
 	__str_field_def(35, BSR_F_INVARIANT, transport_name, SHARED_SECRET_MAX)
-	// BSR-231 max_buffers is sufficient for int variables and better to operate with atmoic_t variables.
+	// max_buffers is sufficient for int variables and better to operate with atmoic_t variables.
 	__s32_field_def(36, 0 /* OPTIONAL */, max_buffers, BSR_MAX_BUFFERS_DEF)
-	// BSR-839 implement congestion-highwater
+	// implement congestion-highwater
 	__u32_field_def(37,	BSR_GENLA_F_MANDATORY,	cong_highwater, BSR_CONG_HIGHWATER_DEF)
-	// BSR-859
 	__str_field_def(38,	BSR_GENLA_F_MANDATORY, peer_node_name, SHARED_SECRET_MAX)
-	// BSR-1409
 	__str_field_def(39,	BSR_GENLA_F_MANDATORY, peer_node_group, SHARED_SECRET_MAX)
-	// BSR-1618
 	__u32_field_def(40, BSR_GENLA_F_MANDATORY, tcp_ack_timeout, BSR_TCP_ACK_TIMEOUT_DEF)
 )
 
 GENL_struct(BSR_NLA_SET_ROLE_PARMS, 6, set_role_parms,
 	__flg_field(1, BSR_GENLA_F_MANDATORY,	assume_uptodate)
-	__flg_field_def(2, 0 /* OPTIONAL */, full_sync, BSR_FULL_SYNC_DEF) // BSR-1549
+	__flg_field_def(2, 0 /* OPTIONAL */, full_sync, BSR_FULL_SYNC_DEF)
 	__flg_field_def(3, 0 /* OPTIONAL */, no_role_handler, 0)
 )
 
@@ -227,7 +222,6 @@ GENL_struct(BSR_NLA_START_OV_PARMS, 9, start_ov_parms,
 
 GENL_struct(BSR_NLA_NEW_C_UUID_PARMS, 10, new_c_uuid_parms,
 	__flg_field(1, BSR_GENLA_F_MANDATORY, clear_bm)
-	// BSR-1166
 	__flg_field(2, BSR_GENLA_F_MANDATORY, no_rotate_bm)
 )
 
@@ -260,14 +254,12 @@ GENL_struct(BSR_NLA_RESOURCE_INFO, 15, resource_info,
 GENL_struct(BSR_NLA_DEVICE_INFO, 16, device_info,
 	__u32_field(1, 0, dev_disk_state)
 	__flg_field(2, 0, is_intentional_diskless)
-	// DW-1755
 	__s32_field(3, 0, io_error_count)
 )
 
 GENL_struct(BSR_NLA_CONNECTION_INFO, 17, connection_info,
 	__u32_field(1, 0, conn_connection_state)
 	__u32_field(2, 0, conn_role)
-	// BSR-892
 	__u32_field(3, 0, conn_last_error)
 )
 
@@ -284,7 +276,7 @@ GENL_struct(BSR_NLA_PEER_DEVICE_INFO, 18, peer_device_info,
 
 GENL_struct(BSR_NLA_RESOURCE_STATISTICS, 19, resource_statistics,
 	__u32_field(1, 0, res_stat_write_ordering)
-	__s32_field(2, 0, res_stat_req_write_cnt) // DW-1925
+	__s32_field(2, 0, res_stat_req_write_cnt)
 )
 
 GENL_struct(BSR_NLA_DEVICE_STATISTICS, 20, device_statistics,
@@ -320,14 +312,12 @@ GENL_struct(BSR_NLA_PEER_DEVICE_STATISTICS, 22, peer_device_statistics,
 	__u64_field(6, 0, peer_dev_resync_failed)  /* sectors */
 	__u64_field(7, 0, peer_dev_bitmap_uuid)
 	__u32_field(9, 0, peer_dev_flags)
-	// BSR-580
 	__u64_field(10,0, peer_dev_ov_left) /* sectors */
-	// BSR-191 sync progress
+	// sync progress
 	__u64_field(11,0, peer_dev_rs_total)
 	__u64_field(12,0, peer_dev_rs_dt_ms)
 	__u64_field(13,0, peer_dev_rs_db_sectors)
 	__u32_field(14,0, peer_dev_rs_c_sync_rate)
-	// BSR-1125
 	__u64_field(15,0, peer_dev_disk_size)
 )
 
@@ -365,7 +355,6 @@ GENL_struct(BSR_NLA_PEER_DEVICE_OPTS, 27, peer_device_conf,
 GENL_struct(BSR_NLA_PATH_PARMS, 28, path_parms,
 	__bin_field(1, BSR_GENLA_F_MANDATORY,	my_addr, 128)
 	__bin_field(2, BSR_GENLA_F_MANDATORY, peer_addr, 128)
-	// BSR-1387
 	__u32_field_def(3, BSR_GENLA_F_MANDATORY, disable_ip_verify, 0)
 )
 
@@ -392,7 +381,6 @@ GENL_struct(BSR_NLA_INVALIDATE_PEER_PARMS, 32, invalidate_peer_parms,
 	__flg_field_def(2, 0 /* OPTIONAL */, no_invalidate_peer_handler, 0)
 )
 
-// BSR-676
 GENL_struct(BSR_NLA_UPDATED_GI_UUID, 33, bsr_updated_gi_uuid_info,
 	__u64_field(1, 0, uuid_current)
 	__u64_field(2, 0, uuid_bitmap)
@@ -417,26 +405,23 @@ GENL_struct(BSR_NLA_UPDATED_GI_PEER_DEVICE_MDF_FLAG, 35, bsr_updated_gi_peer_dev
 	__flg_field(4, 0, peer_dev_mdf_full_sync)
 )
 
-// BSR-718 move svc-auto-xxx option to node option
+// move svc-auto-xxx option to node option
 GENL_struct(BSR_NLA_NODE_OPTS, 36, node_opts,
-	__flg_field_def(1, 0 /* OPTIONAL */, svc_auto_up, BSR_SVC_AUTO_UP_DEF)			// DW-1249 auto-start by svc
-	__flg_field_def(2, 0 /* OPTIONAL */, svc_auto_down, BSR_SVC_AUTO_DOWN_DEF)		// BSR-593 auto-down by svc
-	__str_field_def(3, BSR_GENLA_F_MANDATORY, node_name, SHARED_SECRET_MAX) // BSR-859
-	__flg_field_def(4, 0 /* OPTIONAL */, target_only, BSR_TARGET_ONLY_DEF) // BSR-1393
-	__str_field_def(5, BSR_GENLA_F_MANDATORY, group, SHARED_SECRET_MAX) // BSR-1409
+	__flg_field_def(1, 0 /* OPTIONAL */, svc_auto_up, BSR_SVC_AUTO_UP_DEF)			// auto-start by svc
+	__flg_field_def(2, 0 /* OPTIONAL */, svc_auto_down, BSR_SVC_AUTO_DOWN_DEF)		// auto-down by svc
+	__str_field_def(3, BSR_GENLA_F_MANDATORY, node_name, SHARED_SECRET_MAX)
+	__flg_field_def(4, 0 /* OPTIONAL */, target_only, BSR_TARGET_ONLY_DEF)
+	__str_field_def(5, BSR_GENLA_F_MANDATORY, group, SHARED_SECRET_MAX)
 )
 
-// BSR-734
 GENL_struct(BSR_NLA_SPLIT_BRAIN, 37, bsr_split_brain_info,
 	__str_field(1, BSR_GENLA_F_MANDATORY, recover, 32)
 )
 
-// BSR-859
 GENL_struct(BSR_NLA_NODE_INFO, 38, bsr_node_info,
 	__str_field_def(1, BSR_GENLA_F_MANDATORY, _nodename, SHARED_SECRET_MAX)
 )
 
-// BSR-1552
 #if _LIN
 GENL_struct(BSR_NLA_MINOR_MOUNT_PATH_PARMS, 39, minor_mount_path_params,
 	__str_field_def(1, BSR_GENLA_F_MANDATORY, minor_mount_path, 4096)
@@ -475,7 +460,6 @@ GENL_op(BSR_ADM_RESOURCE_OPTS, 9,
 	GENL_tla_expected(BSR_NLA_RESOURCE_OPTS, BSR_GENLA_F_MANDATORY)
 )
 
-// BSR-718
 GENL_op(BSR_ADM_NODE_OPTS, 39,
 	GENL_doit(bsr_adm_node_opts),
 	GENL_tla_expected(BSR_NLA_CFG_CONTEXT, BSR_F_REQUIRED)
@@ -719,7 +703,6 @@ GENL_notification(
 	GENL_tla_expected(BSR_NLA_CFG_CONTEXT, BSR_F_REQUIRED)
 	GENL_tla_expected(BSR_NLA_SPLIT_BRAIN, BSR_F_REQUIRED))
 
-// BSR-859
 GENL_notification(
 	BSR_NODE_INFO, 55, events,
 	GENL_tla_expected(BSR_NLA_CFG_CONTEXT, BSR_F_REQUIRED)
@@ -730,14 +713,12 @@ GENL_notification(
 	GENL_tla_expected(BSR_NLA_CFG_CONTEXT, BSR_F_REQUIRED)
 	GENL_tla_expected(BSR_NLA_NODE_INFO, BSR_F_REQUIRED))
 
-// BSR-1392
 GENL_op(
 	BSR_ADM_APPLY_PERSIST_ROLE, 57,
 	GENL_doit(bsr_adm_apply_persist_role),
 	GENL_tla_expected(BSR_NLA_CFG_CONTEXT, BSR_F_REQUIRED)
 	GENL_tla_expected(BSR_NLA_SET_ROLE_PARMS, BSR_F_REQUIRED))	
 
-// BSR-1552
 #ifdef _LIN
 GENL_op(
 	BSR_ADM_MINOR_MOUNT_PATH, 58, 

@@ -50,7 +50,6 @@ void substitute_deprecated_cmd(char **c, char *deprecated,
 				      char *substitution);
 
 struct ifreq *get_ifreq(void);
-// BSR-1182
 int have_ip(const char *af, const char *ip, struct ifreq *ifreq_list);
 int have_ip_ipv4(const char *ip, struct ifreq *ifreq_list);
 int have_ip_ipv6(const char *ip);
@@ -86,6 +85,7 @@ enum {
 /* for verify_ips(): are not verifyable ips fatal? */
 #define INVALID_IP_IS_INVALID_CONF 1
 
+/* Kept for parsing and dumping legacy configurations only. */
 enum usage_count_type {
 	UC_YES,
 	UC_NO,
@@ -107,7 +107,6 @@ struct d_globals
 	int minor_count;
 	int dialog_refresh;
 	enum usage_count_type usage_count;
-	// BSR-1387
 	char *hostname;
 };
 
@@ -125,8 +124,10 @@ struct ifi_info {
 };
 
 
-// BSR-1182 change to use the function's parameters without using global variables so that m__system() can be used in common across all cli
+// change to use the function's parameters without using global variables so that m__system() can be used in common across all cli
 extern void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd, int *ex, const char* sh_varname, int adjust_with_progress, int dry_run, int verbose);
+extern int m_system_ex_timeout(char **argv, int flags, const char *res_name, const char *sh_varname,
+                               int adjust_with_progress, int dry_run, int verbose, unsigned int timeout);
 static inline int m_system_ex(char **argv, int flags, const char *res_name, const char* sh_varname, int adjust_with_progress, int dry_run, int verbose)
 {
 	int ex = -1;

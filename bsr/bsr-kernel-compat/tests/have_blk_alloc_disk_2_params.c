@@ -1,4 +1,3 @@
-// BSR-1521 
 /*
  * The blk_alloc_disk() function's parameters have changed from one to two.
  *

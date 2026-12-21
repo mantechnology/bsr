@@ -443,6 +443,28 @@
       </varlistentry>
 
       <varlistentry>
+        <term>find-node
+          <arg choice="req" rep="norepeat"><replaceable>resource</replaceable>|all</arg>
+        </term>
+        <listitem><para>Find local nodes in the configuration without querying the
+          running driver. Named host sections use the existing hostname matching
+          rules; floating sections use local addresses. Print each resource name,
+          followed by indented node names and, if configured, group:group-name.
+          Group members are not printed. Resources without a matching node have
+          no node lines. Exactly one resource name or all is required.</para></listitem>
+      </varlistentry>
+      <varlistentry>
+        <term>find-node-xml
+          <arg choice="req" rep="norepeat"><replaceable>resource</replaceable>|all</arg>
+        </term>
+        <listitem><para>Like find-node, but output a resources element containing
+          resource elements with an id attribute and a nodes element. Each node
+          has a name attribute and an optional group attribute. Its members element
+          lists all configured nodes in that group, including the local node;
+          it is empty for nodes without a group. A missing resource or invalid
+          configuration returns an error without an XML result.</para></listitem>
+      </varlistentry>
+      <varlistentry>
         <term>dump-md
 	  <arg choice="req" rep="norepeat"><replaceable>device</replaceable></arg>
 	</term>

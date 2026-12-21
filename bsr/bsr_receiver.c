@@ -53,7 +53,12 @@
 #include "bsr_vli.h"
 
 
+#ifdef _WIN
+/* Windows does not implement discard/zero-out. Keep queue-limit exchange. */
+#define PRO_FEATURES BSR_FF_WSAME
+#else
 #define PRO_FEATURES (BSR_FF_TRIM|BSR_FF_THIN_RESYNC|BSR_FF_WSAME|BSR_FF_WZEROES)
+#endif
 
 struct flush_work {
 	struct bsr_work w;
@@ -72,7 +77,6 @@ enum resync_reason {
 };
 
 #ifdef _WIN
-// DW-1587
 IO_COMPLETION_ROUTINE one_flush_endio;
 #endif
 
@@ -190,7 +194,7 @@ static void * __bsr_alloc_pages(unsigned int number)
 	/* Yes, testing bsr_pp_vacant outside the lock is racy.
 	* So what. It saves a spin_lock. */
 	
-	// DW-1457 checking bsr_pp_vacant has been removed, BSR has no allocated memory pool but allocates as it needs.
+	// checking bsr_pp_vacant has been removed, BSR has no allocated memory pool but allocates as it needs.
 	void * mem = kmalloc(number * PAGE_SIZE, 0, '07SB');
 	if (mem) {
 		spin_lock(&bsr_pp_lock);
@@ -230,7 +234,6 @@ static struct page *__bsr_alloc_pages(unsigned int number, gfp_t gfp_mask)
 	}
 
 	if (i == number) {
-		// BSR-875
 		atomic_add64(number, &mem_usage.data_pp);
 		return page;
 	}
@@ -243,7 +246,6 @@ static struct page *__bsr_alloc_pages(unsigned int number, gfp_t gfp_mask)
 		spin_lock(&bsr_pp_lock);
 		page_chain_add(&bsr_pp_pool, page, tmp);
 		bsr_pp_vacant += i;
-		// BSR-875
 		atomic_add64(i, &mem_usage.data_pp);
 
 		spin_unlock(&bsr_pp_lock);
@@ -370,9 +372,9 @@ void* bsr_alloc_pages(struct bsr_transport *transport, unsigned int number, bool
 			break;
 		}
 
-		// DW-1457 resync can be stuck with small max buffer beside resync rate, recover it "gracefully"(quoting Linux bsr commit 'facf4555')
+		// resync can be stuck with small max buffer beside resync rate, recover it "gracefully"(quoting Linux bsr commit 'facf4555')
 		if (schedule_timeout(HZ / 10) == 0)
-			mxb = INT32_MAX; // BSR-383 set MAX value of datatype 
+			mxb = INT32_MAX; // set MAX value of datatype
 
 		schedule(&bsr_pp_wait, HZ, __FUNCTION__, __LINE__);
 
@@ -470,7 +472,6 @@ void bsr_free_pages(struct bsr_transport *transport, struct page *page, int is_n
 
 	if (bsr_pp_vacant > (BSR_MAX_BIO_SIZE/PAGE_SIZE) * minor_count) {
 		i = page_chain_free(page);
-		// BSR-875
 		atomic_sub64(i, &mem_usage.data_pp);
 	}
 	else {
@@ -486,7 +487,7 @@ void bsr_free_pages(struct bsr_transport *transport, struct page *page, int is_n
 	if (i < 0) {
 		bsr_warn(16, BSR_LC_MEMORY, connection, "ASSERTION FAILED: %s: %d < 0",
 			is_net ? "pp_in_use_by_net" : "pp_in_use", i);
-		// DW-1239 If pp_in_use is negative, set to 0.
+		// If pp_in_use is negative, set to 0.
 		atomic_set(&connection->pp_in_use, 0);
 	}
 
@@ -533,8 +534,7 @@ bsr_alloc_peer_req(struct bsr_peer_device *peer_device, gfp_t gfp_mask) __must_h
 	INIT_LIST_HEAD(&peer_req->wait_for_actlog);
 	peer_req->submit_jif = jiffies;
 	peer_req->peer_device = peer_device;
-	// BSR-764
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_PEER_REQUEST))
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_PEER_REQUEST))
 		ktime_get_accounting(peer_req->start_kt);
 
 	return peer_req;
@@ -545,7 +545,7 @@ void __bsr_free_peer_req(struct bsr_peer_request *peer_req, int is_net)
 	struct bsr_peer_device *peer_device = peer_req->peer_device;
 
 #ifdef _WIN
-	// DW-1773 peer_request is managed as inactive_ee, so peer_req_databuf is modified to be released from bsr_free_peer_req()
+	// peer_request is managed as inactive_ee, so peer_req_databuf is modified to be released from bsr_free_peer_req()
 	if (peer_req->peer_req_databuf) {
 		kfree2(peer_req->peer_req_databuf);
 	}
@@ -556,14 +556,12 @@ void __bsr_free_peer_req(struct bsr_peer_request *peer_req, int is_net)
 	if (peer_req->flags & EE_HAS_DIGEST)
 		bsr_kfree(peer_req->digest);
 	
-	// BSR-438
 	if (!(peer_req->flags & EE_WAS_LOST_REQ)) {
 		D_ASSERT(peer_device, atomic_read(&peer_req->pending_bios) == 0);
 		D_ASSERT(peer_device, bsr_interval_empty(&peer_req->i));
 		bsr_free_page_chain(&peer_device->connection->transport, &peer_req->page_chain, is_net);
 
-		// BSR-764
-		if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_PEER_REQUEST)) {
+		if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_PEER_REQUEST)) {
 			unsigned long flag = 0;
 			spin_lock_irqsave(&peer_device->timing_lock, flag);
 			peer_device->p_reqs++;	
@@ -619,7 +617,7 @@ static int bsr_finish_peer_reqs(struct bsr_connection *connection)
 	 */
 	list_for_each_entry_safe_ex(struct bsr_peer_request, peer_req, t, &work_list, w.list) {
 		int err2;
-		// DW-1665 check callback function(e_end_block)
+		// check callback function(e_end_block)
 		bool epoch_put = (peer_req->w.cb == e_end_block) ? true : false;
 
 		++n;
@@ -628,19 +626,18 @@ static int bsr_finish_peer_reqs(struct bsr_connection *connection)
 		if (!err)
 			err = err2;
 
-		// DW-1859
 		check_and_clear_io_error_in_secondary(peer_req->peer_device);
 
 		if (!list_empty(&peer_req->recv_order)) {
-			// DW-972 Gotten peer_req is not always allocated in current connection since the work_list is spliced from device->done_ee.
+			// Gotten peer_req is not always allocated in current connection since the work_list is spliced from device->done_ee.
 			// Provide peer_req associated transport to be freed from right connection.
 			bsr_free_page_chain(&peer_req->peer_device->connection->transport, &peer_req->page_chain, 0);
 
-			// DW-1665 change the EV_PUT(e_end_block) setting location
+			// change the EV_PUT(e_end_block) setting location
 			if (epoch_put) 
 				bsr_may_finish_epoch(peer_req->peer_device->connection, peer_req->epoch, EV_PUT + (!!err ? EV_CLEANUP : 0));
 		} else {
-			// DW-1665 change the EV_PUT(e_end_block) setting location
+			// change the EV_PUT(e_end_block) setting location
 			if (epoch_put) 
 				bsr_may_finish_epoch(peer_req->peer_device->connection, peer_req->epoch, EV_PUT + (!!err ? EV_CLEANUP : 0));
 
@@ -733,7 +730,7 @@ int bsr_connected(struct bsr_peer_device *peer_device)
 	struct bsr_device *device = peer_device->device;
 	int err;
 
-	// BSR-892 initialize last_error when attempting to connect until all errors are set to last_error (currently, only split-brain is set to last_error)
+	// initialize last_error when attempting to connect until all errors are set to last_error (currently, only split-brain is set to last_error)
 	peer_device->connection->last_error = C_NO_ERROR;
 
 	atomic_set(&peer_device->packet_seq, 0);
@@ -743,17 +740,14 @@ int bsr_connected(struct bsr_peer_device *peer_device)
 	if (!err)
 		err = bsr_send_sizes(peer_device, 0, 0);
 	if (!err) {
-		// BSR-1019
 		clear_bit(UUID_DELAY_SEND, &peer_device->flags);
 		err = bsr_send_uuids(peer_device, 0, 0, NOW);
 	}
 	if (!err) {
 		err = bsr_send_current_state(peer_device);
-		// DW-1806
 		set_bit(INITIAL_STATE_SENT, &peer_device->flags);
 	}
 
-	// DW-1806
 	wake_up(&peer_device->state_initial_send_wait);
 
 	clear_bit(USE_DEGR_WFC_T, &peer_device->flags);
@@ -795,7 +789,6 @@ static void conn_connect2(struct bsr_connection *connection)
 	struct bsr_peer_device *peer_device;
 	int vnr;
 
-	// BSR-839
 	set_ap_in_flight(connection, 0);
 	set_rs_in_flight(connection, 0);
 
@@ -805,7 +798,7 @@ static void conn_connect2(struct bsr_connection *connection)
 		kref_get(&device->kref);
 		/* connection cannot go away: caller holds a reference. */
 		rcu_read_unlock();
-		// BSR-987 if the initial information send fails, reconnect because the abnormal connection is maintained.
+		// if the initial information send fails, reconnect because the abnormal connection is maintained.
 		if (0 != bsr_connected(peer_device))
 			change_cstate_ex(peer_device->connection, C_NETWORK_FAILURE, CS_HARD);
 		rcu_read_lock();
@@ -834,13 +827,12 @@ static int connect_work(struct bsr_work *work, int cancel)
 	} else if (rv == SS_TIMEOUT || rv == SS_CONCURRENT_ST_CHG) {
 		if (connection->cstate[NOW] != C_CONNECTING)
 			goto out_put;
-		// BSR-634 changed to mod_timer() due to potential kernel panic caused by duplicate calls to add_timer().
+		// changed to mod_timer() due to potential kernel panic caused by duplicate calls to add_timer().
 		mod_timer(&connection->connect_timer, jiffies + HZ/20);
 		return 0; /* Return early. Keep the reference on the connection! */
-	} else if (rv == SS_TWO_PRIMARIES) { // DW-663 
+	} else if (rv == SS_TWO_PRIMARIES) {
 		change_cstate_ex(connection, C_DISCONNECTING, CS_HARD);
 		bsr_alert(2, BSR_LC_CONNECTION, connection, "split-brain since more primaries than allowed. dropping connection");
-		// BSR-734
 		notify_split_brain(connection, "no");
 		bsr_khelper(NULL, NULL, connection, "split-brain");
 	} else {
@@ -890,7 +882,7 @@ start:
 			return false;
 		goto retry;
 #ifdef _LIN
-	// BSR-721 modify to retry connection in Connecting state if there is no locally configured address
+	// modify to retry connection in Connecting state if there is no locally configured address
 	} else if (err == -EADDRNOTAVAIL) {
 		struct net_conf *nc;
 		int connect_int;
@@ -915,7 +907,7 @@ start:
 		goto start;
 #endif
 	} else if (err < 0) {
-		// DW-1608 If cstate is already Networkfailure or Connecting, it will retry the connection.
+		// If cstate is already Networkfailure or Connecting, it will retry the connection.
 		if (connection->cstate[NOW] == C_NETWORK_FAILURE || connection->cstate[NOW] == C_CONNECTING){
 			bsr_warn(17, BSR_LC_CONNECTION, connection, "Connection state is %s now goto retry, err=%d", bsr_conn_str(connection->cstate[NOW]),  err);
 			goto retry;
@@ -942,7 +934,7 @@ start:
 	* or the challenge respons authentication could be garbled. */
 	mutex_lock(&connection->mutex[DATA_STREAM]);
 	have_mutex = true;
-	// BSR-798 It's too long to use ping-timeout. Use sock-check-timeout to set it short.
+	// It's too long to use ping-timeout. Use sock-check-timeout to set it short.
 	transport->ops->set_rcvtimeo(transport, DATA_STREAM, sock_check_timeo * 4 * HZ/10);
 	transport->ops->set_rcvtimeo(transport, CONTROL_STREAM, ping_int * HZ);
 
@@ -977,23 +969,21 @@ start:
 	idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
 		clear_bit(INITIAL_STATE_SENT, &peer_device->flags);
 		clear_bit(INITIAL_STATE_RECEIVED, &peer_device->flags);
-		// DW-1799
 		clear_bit(INITIAL_SIZE_RECEIVED, &peer_device->flags);
 		peer_device->bm_ctx.count = 0;
 	}
 
 	if (test_and_clear_bit(CONN_DISCARD_MY_DATA, &connection->flags)) {
-		// BSR-1155 DISCARD_MY_DATA is clear after promotion or connection status is set to standalone or after comparing uuid.
+		// DISCARD_MY_DATA is clear after promotion or connection status is set to standalone or after comparing uuid.
 		idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr)
 			set_bit(DISCARD_MY_DATA, &peer_device->flags);
 	}
 	
 #ifdef _SEND_BUF
-	// DW-2174 prevents invalid memory references.
+	// prevents invalid memory references.
 	nc = rcu_dereference(connection->transport.net_conf);
 	sndbuf_size = nc->sndbuf_size;
 	cong_fill = nc->cong_fill;
-	// BSR-839
 	cong_highwater = nc->cong_highwater;
 #endif
 	rcu_read_unlock();
@@ -1001,7 +991,7 @@ start:
 	have_mutex = false;
 
 #ifdef _SEND_BUF
-	// DW-1436 removing the protocol dependency of the send buffer thread
+	// removing the protocol dependency of the send buffer thread
 	if (sndbuf_size >= BSR_SNDBUF_SIZE_MIN) {
 		bool send_buffring = false;
 
@@ -1029,7 +1019,7 @@ start:
 #endif
 	if (!connection->ack_sender) {
 		bsr_err(17, BSR_LC_THREAD, connection, "Failed to connect due to failure to create thread for work queue of ack sender");
-		// BSR-986 stops to start the ack_receiver thread on subsequent connections.
+		// stops to start the ack_receiver thread on subsequent connections.
 		bsr_thread_stop(&connection->ack_receiver);
 		goto abort;
 	}
@@ -1042,7 +1032,7 @@ start:
 			timeout = twopc_retry_timeout(resource, 0);
 			bsr_debug(23, BSR_LC_CONNECTION, connection, "Waiting for %ums to avoid transaction "
 				   "conflicts", jiffies_to_msecs(timeout));
-			// BSR-634 changed to mod_timer() due to potential kernel panic caused by duplicate calls to add_timer().
+			// changed to mod_timer() due to potential kernel panic caused by duplicate calls to add_timer().
 			mod_timer(&connection->connect_timer, jiffies + timeout);
 		}
 		else {
@@ -1072,7 +1062,7 @@ retry:
 
 	conn_disconnect(connection);
 	schedule_timeout_interruptible(HZ);
-	// DW-1176 retrying connection doesn't make sense while receiver's restarting, returning false lets bsr re-enters connection once receiver goes running.
+	// retrying connection doesn't make sense while receiver's restarting, returning false lets bsr re-enters connection once receiver goes running.
 	if (get_t_state(&connection->receiver) == RESTARTING) {
 		bsr_warn(28, BSR_LC_THREAD, connection, "Could not retry connection since receiver is restarting");
 		return false;
@@ -1230,7 +1220,7 @@ static BIO_ENDIO_TYPE one_flush_endio BIO_ENDIO_ARGS(struct bio *bio)
 	if ((ULONG_PTR)DeviceObject != FAULT_TEST_FLAG) {
 		bio = (struct bio *)Context;
 		error = Irp->IoStatus.Status;
-		// DW-1831 check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
+		// check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
 		if (bio && bio->bi_bdev && bio->bi_bdev->bd_disk) {
 			if (bio->bi_bdev->bd_disk->pDeviceExtension != NULL) {
 				IoReleaseRemoveLock(&bio->bi_bdev->bd_disk->pDeviceExtension->RemoveLock, NULL);
@@ -1253,7 +1243,7 @@ static BIO_ENDIO_TYPE one_flush_endio BIO_ENDIO_ARGS(struct bio *bio)
 	BIO_ENDIO_FN_START;
 
 #ifdef _WIN
-	// DW-1961 Calculate and Log IO Latency
+	// Calculate and Log IO Latency
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		bsr_debug(2, BSR_LC_LATENCY, device, "flush I/O latency : minor(%u) %lldus", device->minor, timestamp_elapse(__FUNCTION__, bio->flush_ts, timestamp()));
 
@@ -1266,7 +1256,7 @@ static BIO_ENDIO_TYPE one_flush_endio BIO_ENDIO_ARGS(struct bio *bio)
 		bsr_err(11, BSR_LC_VOLUME, device, "Failed to flush of local disk due to error %08X", error);
 	}
 
-#ifdef _WIN // DW-1117 patch flush io memory leak
+#ifdef _WIN // patch flush io memory leak
 	if ((ULONG_PTR)DeviceObject != FAULT_TEST_FLAG) {
 		PVOID buffer = NULL;
 
@@ -1297,7 +1287,6 @@ static BIO_ENDIO_TYPE one_flush_endio BIO_ENDIO_ARGS(struct bio *bio)
 		sub_untagged_mem_usage(IoSizeOfIrp(bio->bi_bdev->bd_disk->pDeviceExtension->TargetDeviceObject->StackSize));
 	}
 #endif
-	// DW-1895
 	//A match between barrier_nr and primary_node_id means that 
 	//the barrier is currently waiting for the barrier.If you are not waiting, 
 	//you do not need to do anything.
@@ -1305,7 +1294,7 @@ static BIO_ENDIO_TYPE one_flush_endio BIO_ENDIO_ARGS(struct bio *bio)
 		atomic_read(&octx->ctx_sync.primary_node_id) == atomic_read(&ctx->ctx_sync.primary_node_id)) {
 		if (atomic_dec_and_test(&ctx->pending)) {
 			complete(&ctx->done);
-			// DW-1862 When ctx->pending becomes 0, it means that IO of all disks is completed.
+			// When ctx->pending becomes 0, it means that IO of all disks is completed.
 		}
 	}
 
@@ -1357,7 +1346,6 @@ static void submit_one_flush(struct bsr_device *device, struct issue_flush_conte
 
 	octx->device = device;
 	octx->ctx = ctx;
-	// DW-1895
 	atomic_set64(&octx->ctx_sync.barrier_nr, atomic_read64(&ctx->ctx_sync.barrier_nr));
 	atomic_set(&octx->ctx_sync.primary_node_id, atomic_read(&ctx->ctx_sync.primary_node_id));
 	bio_set_dev(bio, device->ldev->backing_bdev);
@@ -1365,7 +1353,7 @@ static void submit_one_flush(struct bsr_device *device, struct issue_flush_conte
 	bio->bi_end_io = one_flush_endio;
 
 #ifdef _WIN
-	// DW-1961 Save timestamp for flush IO latency measurement
+	// Save timestamp for flush IO latency measurement
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		bio->flush_ts = timestamp();
 #endif
@@ -1392,7 +1380,6 @@ static enum finish_epoch bsr_flush_after_epoch(struct bsr_connection *connection
 	if (resource->write_ordering >= WO_BDEV_FLUSH) {
 		struct bsr_device *device;
 		int vnr;
-		// DW-1895
 		kref_get(&resource->kref);
 		atomic_set64(&resource->ctx_flush.ctx_sync.barrier_nr, epoch->barrier_nr);
 		atomic_set(&resource->ctx_flush.ctx_sync.primary_node_id, connection->peer_node_id);
@@ -1426,10 +1413,8 @@ static enum finish_epoch bsr_flush_after_epoch(struct bsr_connection *connection
 		if (!atomic_dec_and_test(&resource->ctx_flush.pending)) {
 			long ret = 0;
 #ifdef _WIN
-			// DW-1895
 			ret = wait_for_completion_no_reset_event(&resource->ctx_flush.done);
 #else // _LIN
-			// BSR-387
 			while(wait_for_completion_killable(&resource->ctx_flush.done) == -ERESTARTSYS) {
 				if(sigismember(&current->pending.signal, BSR_SIGKILL)) {
 					ret = -BSR_SIGKILL;
@@ -1443,7 +1428,6 @@ static enum finish_epoch bsr_flush_after_epoch(struct bsr_connection *connection
 			}
 		}
 
-		// DW-1895
 		//The barrier_nr and primary_node_id are set to ctx and octx to ensure that they match in the completion routine.
 		atomic_set64(&resource->ctx_flush.ctx_sync.barrier_nr, -1);
 		atomic_set(&resource->ctx_flush.ctx_sync.primary_node_id, -1);
@@ -1858,9 +1842,8 @@ static void conn_wait_ee_empty_or_disconnect(struct bsr_connection *connection, 
 		conn_wait_ee_cond(connection, head) || connection->cstate[NOW] < C_CONNECTED);
 }
 
-// BSR-930
 #ifdef _WIN
-// DW-1682 Added 3 sec timeout for active_ee when disconnecting 
+// Added 3 sec timeout for active_ee when disconnecting
 static long conn_wait_ee_empty_timeout(struct bsr_connection *connection, struct list_head *head)
 {
 	long t, timeout;
@@ -1870,7 +1853,7 @@ static long conn_wait_ee_empty_timeout(struct bsr_connection *connection, struct
 	return t;
 }
 
-// DW-1954 if ee is not empty, wait for CONN_WAIT_TIMEOUT seconds.
+// if ee is not empty, wait for CONN_WAIT_TIMEOUT seconds.
 static void conn_wait_ee_empty_and_update_timeout(struct bsr_connection *connection, struct list_head *head)
 {
 	long res;
@@ -1936,7 +1919,7 @@ struct bsr_peer_request *peer_req,
 	unsigned nr_pages = peer_req->page_chain.nr_pages;
 	int err = -ENOMEM;
 	
-	// DW-1598 Do not submit peer_req if there is no connection
+	// Do not submit peer_req if there is no connection
 	if (test_bit(CONNECTION_ALREADY_FREED, &peer_req->peer_device->flags)) {
 		bsr_info(6, BSR_LC_CONNECTION, device, "CONNECTION_ALREADY_FREED flag on node id %d is set to ignore the request.", peer_req->peer_device->node_id);
 		return 0;
@@ -2070,14 +2053,14 @@ next_bio:
 	/* for debugfs: update timestamp, mark as submitted */
 	peer_req->submit_jif = jiffies;
 
-	// DW-1961 Save timestamp for IO latency measurement
+	// Save timestamp for IO latency measurement
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		peer_req->io_request_ts = timestamp();
 
 	peer_req->flags |= EE_SUBMITTED;
 
-	// BSR-764 peer request submit
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_PEER_REQUEST))
+	// peer request submit
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_PEER_REQUEST))
 		ktime_get_accounting(peer_req->p_submit_kt);
 
 	if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE6)
@@ -2283,7 +2266,7 @@ struct bsr_peer_request_details *d, struct packet_info *pi)
 	struct p_trim *p = pi->data;
 	bool is_trim_or_wsame = pi->cmd == P_TRIM || pi->cmd == P_WSAME || pi->cmd == P_ZEROES;
 	unsigned int digest_size =
-		pi->cmd != P_TRIM && connection->peer_integrity_tfm ?
+		pi->cmd != P_TRIM && pi->cmd != P_ZEROES && connection->peer_integrity_tfm ?
 		crypto_shash_digestsize(connection->peer_integrity_tfm) : 0;
 
 	d->sector = be64_to_cpu(p->p_data.sector);
@@ -2350,7 +2333,7 @@ read_in_block(struct bsr_peer_device *peer_device, struct bsr_peer_request_detai
 	peer_req->block_id = d->block_id;
 	peer_req->flags |= EE_WRITE;
 
-	// DW-1961 Save timestamp for IO latency measurement
+	// Save timestamp for IO latency measurement
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		peer_req->created_ts = timestamp();
 
@@ -2407,7 +2390,7 @@ static int ignore_remaining_packet(struct bsr_connection *connection, int size)
 		int s = min_t(int, size, BSR_SOCKET_BUFFER_SIZE);
 		int rv = bsr_recv(connection, &data_to_ignore, s, 0);
 
-		// DW-2052 fix infinite loop
+		// fix infinite loop
 		if (rv != s) {
 			if (rv >= 0) {
 				rv = -EIO;
@@ -2504,13 +2487,12 @@ static int e_end_resync_block(struct bsr_work *w, int unused)
 
 	D_ASSERT(peer_device, bsr_interval_empty(&peer_req->i));
 
-	// DW-1961 Calculate and Log IO Latency
+	// Calculate and Log IO Latency
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY)) {
 		peer_req->io_complete_ts = timestamp();
 	}
 
-	// DW-1846 send P_NEG_ACK if not sync target
-	// DW-2055 
+	// send P_NEG_ACK if not sync target
 	if (is_sync_target(peer_device) || peer_device->repl_state[NOW] == L_BEHIND) {
 		if (likely((peer_req->flags & EE_WAS_ERROR) == 0)) {
 			bsr_set_in_sync(peer_device, sector, peer_req->i.size);
@@ -2540,36 +2522,35 @@ static int bsr_send_ack_dp(struct bsr_peer_device *peer_device, enum bsr_packet 
 }
 
 #ifdef SPLIT_REQUEST_RESYNC
-// DW-2042 after the duplicate inspection, the bitmap setting and the results are sent.
+// after the duplicate inspection, the bitmap setting and the results are sent.
 static int dup_verification_and_processing(struct bsr_peer_device* peer_device, struct bsr_peer_request *peer_req)
 {
 	sector_t sst, est, offset;
 	struct bsr_peer_device* tmp = NULL;
 	enum bsr_packet cmd = P_RS_WRITE_ACK;
-	int err = 0; // BSR-883
+	int err = 0;
 
 	sst = offset = peer_req->i.sector;
 	est = peer_req->i.sector + (peer_req->i.size >> 9);
 
 	while (offset < est && offset >= sst) {
-		// BSR-1078 confirmation of resync_pending and setting of in sync should be carried out in the same synchronization area.
+		// confirmation of resync_pending and setting of in sync should be carried out in the same synchronization area.
 		mutex_lock(&peer_device->device->resync_pending_fo_mutex);
 		if (!bsr_resync_pending_scope(peer_device, offset, est, &offset)) {
-			// DW-2092 when a node is configured as a star, in sync should only be applied to the target node, since applying all out of snyc with uuid alone will result in a consistency mismatch.
+			// when a node is configured as a star, in sync should only be applied to the target node, since applying all out of snyc with uuid alone will result in a consistency mismatch.
 			bsr_set_in_sync(peer_device, sst, (int)(offset - sst) << 9);
 			mutex_unlock(&peer_device->device->resync_pending_fo_mutex);
 			cmd = P_RS_WRITE_ACK;
 		}
 		else {
 			mutex_unlock(&peer_device->device->resync_pending_fo_mutex);
-			// DW-1815
 			for_each_peer_device(tmp, peer_device->device) {
-				// DW-2086 modify of the condition so that out of sync remains
+				// modify of the condition so that out of sync remains
 				if (tmp == peer_device ||
 					tmp->current_uuid == (peer_device->current_uuid & ~UUID_PRIMARY) ||
 					tmp->current_uuid == bsr_current_uuid(peer_device->device)) {
 					if (tmp == peer_device) {
-						// DW-2058 set rs_failed
+						// set rs_failed
 						bsr_rs_failed_io(tmp, sst, (int)(offset - sst) << 9);
 					}
 					bsr_set_out_of_sync(tmp, sst, (int)(offset - sst) << 9);
@@ -2581,13 +2562,12 @@ static int dup_verification_and_processing(struct bsr_peer_device* peer_device, 
 		// send the result only when it is not a split request.
 		// (if it is a split request, set the bitmap only and send the result from the split_request_complet())
 		if (!(peer_req->flags & EE_SPLIT_REQ) && !(peer_req->flags & EE_SPLIT_LAST_REQ)) {
-			// BSR-1039
 			if (peer_device->connection->agreed_pro_version >= 116 && cmd == P_RS_WRITE_ACK) {
 				err = _bsr_send116_ack(peer_device, P_RS_WRITE116_ACK, cpu_to_be64(sst), cpu_to_be32((int)(offset - sst) << 9),
 					((offset == est) ? ID_SYNCER_SPLIT_DONE : ID_SYNCER_SPLIT), peer_req->resync_seq);
 			}
 			else {
-				// BSR-883 return bsr_send_ack result to reconnection in case of failure.
+				// return bsr_send_ack result to reconnection in case of failure.
 				err = _bsr_send_ack(peer_device, cmd, cpu_to_be64(sst), cpu_to_be32((int)(offset - sst) << 9),
 					((offset == est) ? ID_SYNCER_SPLIT_DONE : ID_SYNCER_SPLIT));
 			}
@@ -2602,7 +2582,6 @@ static int dup_verification_and_processing(struct bsr_peer_device* peer_device, 
 
 static int split_request_complete(struct bsr_peer_device* peer_device, struct bsr_peer_request *peer_req)
 {
-	// BSR-1078
 	bool already_is = false; // true : in sync, false : out of sync
 	struct bsr_split_req_bitmap_bit bb;
 	int err = 0;
@@ -2610,12 +2589,12 @@ static int split_request_complete(struct bsr_peer_device* peer_device, struct bs
 	bb.s.start = peer_req->sbb.start;
 	bb.s.end_next = peer_req->sbb.end_next;
 
-	// DW-2055 resync data write complete should be set only when synctarget
+	// resync data write complete should be set only when synctarget
 	for (bb.cur = peer_req->sbb.start; bb.cur < bb.s.end_next; bb.cur++) {
 		if (bsr_bm_test_bit(peer_device, bb.cur) == 1) {
 			if (already_is == true && bb.cur != peer_req->sbb.start) {
 			complete_end_sync:
-				//DW-1601 If all of the data are sync, then P_RS_WRITE_ACK transmit.
+				//If all of the data are sync, then P_RS_WRITE_ACK transmit.
 				peer_req->i.sector = BM_BIT_TO_SECT(bb.s.start);
 				peer_req->i.size = (unsigned int)BM_BIT_TO_SECT(bb.cur - bb.s.start) << 9;
 				peer_req->block_id = (bb.cur == bb.s.end_next ? ID_SYNCER_SPLIT_DONE : ID_SYNCER_SPLIT);
@@ -2636,7 +2615,7 @@ static int split_request_complete(struct bsr_peer_device* peer_device, struct bs
 		else {
 			if (already_is == false && bb.cur != peer_req->sbb.start) {
 			complete_end_out_of_sync:
-				//DW-1601 If out of sync is found within range, it is set as a failure.
+				//If out of sync is found within range, it is set as a failure.
 				peer_req->i.sector = BM_BIT_TO_SECT(bb.s.start);
 				peer_req->i.size = (unsigned int)BM_BIT_TO_SECT(bb.cur - bb.s.start) << 9;
 				peer_req->block_id = (bb.cur == bb.s.end_next ? ID_SYNCER_SPLIT_DONE : ID_SYNCER_SPLIT);
@@ -2680,12 +2659,11 @@ static int split_e_end_resync_block(struct bsr_work *w, int unused)
 
 	unmarked = check_unmarked_and_processing(peer_device, peer_req);
 
-	// BSR-1078 after checking the replication status, you must perform both bit setting and response send.
-	// DW-2055 resync data write complete should be set only when synctarget
+	// after checking the replication status, you must perform both bit setting and response send.
+	// resync data write complete should be set only when synctarget
 	if (is_sync_target(peer_device)) {
 		if (likely((peer_req->flags & EE_WAS_ERROR) == 0)) {
 			if (!unmarked) {
-				// DW-2042
 				err = dup_verification_and_processing(peer_device, peer_req);
 			}
 		}
@@ -2697,9 +2675,9 @@ static int split_e_end_resync_block(struct bsr_work *w, int unused)
 				}
 			}
 		}
-		//DW-1911 check split request
+		//check split request
 		if (peer_req->flags & EE_SPLIT_REQ || peer_req->flags & EE_SPLIT_LAST_REQ) {
-			//DW-1911 check that all split requests are completed.
+			//check that all split requests are completed.
 			if (peer_req->count && 0 == atomic_dec_return(peer_req->count)) {
 				dec_unacked(peer_device);
 				err = split_request_complete(peer_device, peer_req);
@@ -2708,20 +2686,20 @@ static int split_e_end_resync_block(struct bsr_work *w, int unused)
 			dec_unacked(peer_device);
 	} else {
 		if (!(peer_req->flags & EE_SPLIT_REQ) && !(peer_req->flags & EE_SPLIT_LAST_REQ)) {
-			// BSR-1078 OOS sets the same area as the area that you pass to the source node.
+			// OOS sets the same area as the area that you pass to the source node.
 			bsr_set_out_of_sync(peer_device, sector, peer_req->i.size);
 			err = bsr_send_ack(peer_device, P_NEG_ACK, peer_req);
 			dec_unacked(peer_device);
 		} else {
-			//DW-1911 check split request
-			//DW-1911 check that all split requests are completed.
+			//check split request
+			//check that all split requests are completed.
 			if (peer_req->count && 0 == atomic_dec_return(peer_req->count)) {
 				dec_unacked(peer_device);
 
 				peer_req->block_id = ID_SYNCER_SPLIT_DONE;
 				peer_req->i.sector = BM_BIT_TO_SECT(peer_req->sbb.start);
 				peer_req->i.size = (unsigned int)BM_BIT_TO_SECT(peer_req->sbb.end_next - peer_req->sbb.start) << 9;
-				// BSR-1078 OOS sets the same area as the area that you pass to the source node.
+				// OOS sets the same area as the area that you pass to the source node.
 				bsr_set_out_of_sync(peer_device, peer_req->i.sector, peer_req->i.size);
 				err = bsr_send_ack(peer_device, P_NEG_ACK, peer_req);
 
@@ -2776,7 +2754,6 @@ static int recv_req_already_all_in_sync(struct bsr_peer_device *peer_device, str
 	int err;
 	struct bsr_device *device = peer_device->device;
 
-	// DW-1886
 	atomic_add64(bi_size, &peer_device->rs_written);
 	device->h_insync_bb += (bb.s.end_next - bb.s.start);
 
@@ -2784,7 +2761,7 @@ static int recv_req_already_all_in_sync(struct bsr_peer_device *peer_device, str
 		(unsigned long long)peer_req->i.sector, peer_req->i.size, (unsigned long long)BM_SECT_TO_BIT(peer_req->i.sector),
 		(unsigned long long)BM_SECT_TO_BIT(peer_req->i.sector + (peer_req->i.size >> 9)), (unsigned long long)device->s_rl_bb, (unsigned long long)device->e_rl_bb);
 
-	// DW-1601 all data is synced.						
+	// all data is synced.
 	bsr_debug(181, BSR_LC_RESYNC_OV, peer_device, "all, sync bitmap(%llu), start : %llu, end :%llu", (unsigned long long)bb.cur, (unsigned long long)bb.s.start, (unsigned long long)(bb.s.end_next - 1));
 
 	err = bsr_send_ack(peer_device, P_RS_WRITE_ACK, peer_req);
@@ -2795,7 +2772,7 @@ static int recv_req_already_all_in_sync(struct bsr_peer_device *peer_device, str
 	dec_unacked(peer_device);
 
 	if (!err) {
-		// DW-2117 added because put_ldev is missing.
+		// added because put_ldev is missing.
 		put_ldev(__FUNCTION__, device);
 	}
 
@@ -2820,17 +2797,16 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 		return -EIO;
 	}
 
-	// BSR-1149 BSR-1161 fix resync does not start due to rs_pending_cnt
+	// fix resync does not start due to rs_pending_cnt
 	dec_rs_pending(peer_device);
 
-	// DW-1601
-	// DW-1846 do not set out of sync unless it is a sync target.
-	// DW-1916 if you receive resync data from peer_device other than syncsource, set out of sync for peer_device except for the current syncsource.
-	// BSR-1149 do not write local resync response data because consistency may be inconsistent if not synctarget.
+	// do not set out of sync unless it is a sync target.
+	// if you receive resync data from peer_device other than syncsource, set out of sync for peer_device except for the current syncsource.
+	// do not write local resync response data because consistency may be inconsistent if not synctarget.
 	if (!is_sync_target(peer_device)) {
 		bsr_info(48, BSR_LC_RESYNC_OV, peer_device, "Resync with other nodes in progress");
 		bsr_set_out_of_sync(peer_device, peer_req->i.sector, peer_req->i.size);
-		// BSR-1149 send P_NEG_ACK to the counterpart node because it does not write resync response data locally.
+		// send P_NEG_ACK to the counterpart node because it does not write resync response data locally.
 		err = bsr_send_ack(peer_device, P_NEG_ACK, peer_req);
 		bsr_free_peer_req(peer_req);
 		if (!err)
@@ -2839,13 +2815,12 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 	}
 
 
-	// BSR-1207 wait for write completion for the same area for consistent bitmap.
+	// wait for write completion for the same area for consistent bitmap.
 	if (!list_empty(&peer_device->connection->sync_ee) || 
-		// BSR-1258 
 		atomic_read(&peer_device->connection->done_ee_cnt)) {
 		long timeo = EE_WAIT_TIMEOUT;
 		wait_event_timeout_ex(peer_device->connection->ee_wait, 
-			// BSR-1258 move the list from sync_ee to done_ee and complete it. therefore, search the done_ee list as well.
+			// move the list from sync_ee to done_ee and complete it. therefore, search the done_ee list as well.
 			!overlapping_resync_in_progress(peer_device->connection, peer_req), timeo, timeo);
 		if (!timeo) {
 			err = -EIO;
@@ -2855,7 +2830,6 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 		}
 	}
 
-	// BSR-1039
 	peer_req->resync_seq = d->peer_seq;
 
 	if (test_bit(UNSTABLE_RESYNC, &peer_device->flags))
@@ -2870,25 +2844,22 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 	if (d->bi_size < BM_BLOCK_SIZE) 
 		bsr_warn(166, BSR_LC_RESYNC_OV, peer_device, "FIMXME! Resync data size(%lu) less than block size(%lu).", (unsigned long)d->bi_size, BM_BLOCK_SIZE);
 
-	// DW-1886
 	peer_device->rs_recv_res += d->bi_size;
 
 	if (peer_device->connection->agreed_pro_version >= 113 &&         
-		// DW-1904 if it is not affected by the replication data, it writes the resync data without check(split request, marked replicate list). 
+		// if it is not affected by the replication data, it writes the resync data without check(split request, marked replicate list).
 		(!list_empty(&device->marked_rl_list) || is_oos_belong_to_repl_area(peer_device, bb.s))) {
 
-		// DW-1601 
 		// the number of peer_requests in the bitmap area that are released when the bitmap is found in the synchronization data.
 		// the resyc data write complete routine determines that the active peer_request has completed when the corresponding split_count is zero. (ref. split_e_end_resync_block())
 		atomic_t *split_count = bsr_kzalloc(sizeof(atomic_t), GFP_KERNEL, '39SB');
 		if (!split_count) {
 			bsr_err(57, BSR_LC_MEMORY, peer_device, "Failed to receive resync data due to failure to allocate %d size memory for split count", sizeof(atomic_t));
-			// BSR-1149
 			bsr_free_peer_req(peer_req);
 			return -ENOMEM;
 		}
 
-		// DW-1601 get the last out of sync bit, bit already synced, split request count information. (It must be called after prepare_garbage_bitmap_bit())
+		// get the last out of sync bit, bit already synced, split request count information. (It must be called after prepare_garbage_bitmap_bit())
 		if (prepare_split_peer_request(peer_device, &bb, split_count, &err)) {
 			struct bsr_marked_replicate *marked_rl;
 			bool split = false;
@@ -2905,17 +2876,14 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 
 					device->h_insync_bb++;
 
-					// DW-1886
 					if ((bsr_bm_test_bit(peer_device, bb.cur) == 0))
 						atomic_add64(BM_BLOCK_SIZE, &peer_device->rs_written);
 
 				submit_peer:
-					// DW-1601 if offset is set to out of sync previously, write request to split_peer_req for data in index now from the corresponding offset.
+					// if offset is set to out of sync previously, write request to split_peer_req for data in index now from the corresponding offset.
 					if (split) {
 						err = split_request_submit(peer_device, peer_req, d->peer_seq, bb, offset, split_count, &submit_count, marked_rl, split_e_end_resync_block);
 						if (err) {
-							// DW-1601
-							// DW-1923 
 							if (0 == atomic_sub_return(atomic_read(split_count) - submit_count, split_count))
 								bsr_kfree(split_count);
 
@@ -2935,14 +2903,14 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 							return err;
 						}
 					}
-					// BSR-330 exit split because last out of sync request was made
+					// exit split because last out of sync request was made
 					if (bb.end_oos == (bb.cur - 1))
 						break;
 					split = false;
 				}
 				else {
 					if (!split) {
-						// DW-1601 set the first out of sync bit to offset.
+						// set the first out of sync bit to offset.
 						offset = bb.cur;
 						split = true;
 					}
@@ -2953,11 +2921,10 @@ static int split_recv_resync_read(struct bsr_peer_device *peer_device, struct bs
 				}
 			}
 		} else {
-			// BSR-609 memory leak when not a split request
+			// memory leak when not a split request
 			if (split_count)
 				kfree2(split_count);
 
-			// BSR-1257
 			if (err) {
 				bsr_free_peer_req(peer_req);
 				return err;
@@ -3010,7 +2977,7 @@ static int recv_resync_read(struct bsr_peer_device *peer_device,
 	   in sync when the write completes. Other peers will be set in
 	   sync by the sync source with a P_PEERS_IN_SYNC packet soon. */
 
-	// DW-1846 do not set out of sync unless it is a sync target.
+	// do not set out of sync unless it is a sync target.
 	if (is_sync_target(peer_device)) {
 		bsr_set_all_out_of_sync(device, peer_req->i.sector, peer_req->i.size);
 	}
@@ -3047,7 +3014,6 @@ find_request(struct bsr_device *device, struct rb_root *root, u64 id,
 	return NULL;
 }
 
-// DW-2124
 static int receive_bm_exchange_state(struct bsr_connection *connection, struct packet_info *pi) {
 
 	struct p_bm_exchange_state* p = pi->data;
@@ -3145,7 +3111,6 @@ int bsr_send_ack_ex(struct bsr_peer_device *peer_device, enum bsr_packet cmd,
 			      cpu_to_be64(block_id));
 }
 
-// DW-2124
 static int bsr_send_bitmap_exchange_state(struct bsr_peer_device *peer_device, enum bsr_packet cmd, u32 state) {
 	return _bsr_send_bitmap_exchange_state(peer_device, cmd, state);
 }
@@ -3168,9 +3133,8 @@ static int receive_RSDataReply(struct bsr_connection *connection, struct packet_
 	D_ASSERT(device, d.block_id == ID_SYNCER);
 
 	if (get_ldev(device)) {
-		// DW-1845 disables the DW-1601 function. If enabled, you must set SPLIT_REQUEST_RESYNC
+		// Enable SPLIT_REQUEST_RESYNC to split incoming resync requests.
 #ifdef SPLIT_REQUEST_RESYNC
-		// BSR-1220
 		mutex_lock(&device->submit_mutex);
 		err = split_recv_resync_read(peer_device, &d);
 		mutex_unlock(&device->submit_mutex);
@@ -3244,13 +3208,12 @@ static int e_end_block(struct bsr_work *w, int cancel)
 	if (peer_req->flags & EE_SEND_WRITE_ACK) {
 		if (likely((peer_req->flags & EE_WAS_ERROR) == 0)) {
 
-			// DW-1012 Existing out of sync means that the data for current req is outdated.
+			// Existing out of sync means that the data for current req is outdated.
 			// Sending 'P_RS_WRITE_ACK' for replication data could break consistency since it removes newly set out of sync.
 			pcmd = P_WRITE_ACK;
 			err = bsr_send_ack(peer_device, pcmd, peer_req);
 		} else {
 			err = bsr_send_ack(peer_device, P_NEG_ACK, peer_req);
-			// DW-1810
 			 /*
 			 Since the bsr_endio_write_sec_final function must be executed at both the replication and resync after the IO completion routine, 
 			 * the OOS record for the IO error is set to bsr_endio_write_sec_final.
@@ -3275,7 +3238,7 @@ static int e_end_block(struct bsr_work *w, int cancel)
 	} else
 		D_ASSERT(device, bsr_interval_empty(&peer_req->i));
 
-	// DW-1665 P_DATA, P_BARRIER sync problem for protocol A, change call location to bsr_finish_peer_reqs()
+	// P_DATA, P_BARRIER sync problem for protocol A, change call location to bsr_finish_peer_reqs()
 	//bsr_may_finish_epoch(peer_device->connection, peer_req->epoch, EV_PUT + (cancel ? EV_CLEANUP : 0));
 
 	return err;
@@ -3619,7 +3582,7 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 	sector_t sector;
 	unsigned int size;
 
-	// DW-1502 bump the mirrored data after the ack_receiver has terminated.
+	// bump the mirrored data after the ack_receiver has terminated.
 	if(get_t_state(&connection->ack_receiver) != RUNNING) {
 		bsr_info(6, BSR_LC_REPLICATION, NO_OBJECT, "ack_receiver is not running... bump mirrored data");
 		return 0;
@@ -3642,7 +3605,7 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 		err = wait_for_and_update_peer_seq(peer_device, d.peer_seq);
 		bsr_send_ack_dp(peer_device, P_NEG_ACK, &d);
 
-		// DW-1012 Set out-of-sync when replication data hasn't been written on my disk, source node does same once it receives negative ack.
+		// Set out-of-sync when replication data hasn't been written on my disk, source node does same once it receives negative ack.
 		bsr_set_out_of_sync(peer_device, d.sector, d.bi_size);
 
 		atomic_inc(&connection->current_epoch->epoch_size);
@@ -3817,7 +3780,7 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 		list_add_tail(&peer_req->recv_order, &connection->peer_requests);
 	spin_unlock_irq(&device->resource->req_lock);
 
-	// BSR-846 fix potential write issue when SyncTarget node received P_RS_DATA_REPLY and P_DATA for same sector
+	// fix potential write issue when SyncTarget node received P_RS_DATA_REPLY and P_DATA for same sector
 	if ((connection->agreed_pro_version < 110) || (connection->agreed_pro_version >= 113)) {
 
 		/* The implementation of drbd9's I/O mutual exclusion through 
@@ -3831,9 +3794,8 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 		* that occurs when synchronization I/O and replication I/O are concurrently submitted from the target. 
 		*  So it activates the lower version of the waiting code. */
 	
-		// DW-1250 wait until there's no resync on same sector, to prevent overlapped write.
+		// wait until there's no resync on same sector, to prevent overlapped write.
 		if (repl_state >= L_SYNC_TARGET) {
-			// BSR-846 
 			long timeo = EE_WAIT_TIMEOUT;
 			wait_event_timeout_ex(connection->ee_wait, !overlapping_resync_write(connection, peer_req), timeo, timeo);
 			if (!timeo) {
@@ -3844,14 +3806,13 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 		}
 	}
 
-	// BSR-1290 
 	spin_lock_irq(&device->resource->req_lock);
-	// BSR-1290 set the latest replication state again.
+	// set the latest replication state again.
 	repl_state = peer_device->repl_state[NOW];
-	// BSR-1220 set whether to complete bitmap replacement according to the following conditions and refer to the corresponding settings in do_submit().
+	// set whether to complete bitmap replacement according to the following conditions and refer to the corresponding settings in do_submit().
 	if (repl_state == L_WF_BITMAP_T ||
 		((repl_state == L_SYNC_TARGET || repl_state == L_BEHIND) && atomic_read(&peer_device->wait_for_bm_exchange_compl))) {
-		// DW-1979 set to D_INCONSISTENT when replication data occurs during resync start.
+		// set to D_INCONSISTENT when replication data occurs during resync start.
 		if (peer_device->device->disk_state[NOW] != D_INCONSISTENT &&
 			peer_device->device->disk_state[NEW] != D_INCONSISTENT) {
 			begin_state_change_locked(device->resource, CS_VERBOSE);
@@ -3885,7 +3846,7 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 		if (peer_req->flags & (EE_TRIM|EE_ZEROOUT|EE_WRITE_SAME|EE_IS_BARRIER)) {
 			err = bsr_al_begin_io_for_peer(__FUNCTION__, peer_device, &peer_req->i);
 			if (err) {
-				// DW-1499 Decrease unacked_cnt when returning an error. 
+				// Decrease unacked_cnt when returning an error.
 				bsr_err(7, BSR_LC_REPLICATION, peer_device, "Failed to receive data due to failure to acquire activity log. Shut down the connection. conn_state(%s) err(%d)", bsr_conn_str(peer_device->connection->cstate[NOW]), err);
 				if (peer_req->flags & EE_SEND_WRITE_ACK) {
 					dec_unacked(peer_device);
@@ -3893,7 +3854,7 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 				goto disconnect_during_al_begin_io;
 			}
 		} else if (!bsr_al_begin_io_fastpath(device, &peer_req->i)) {
-			// BSR-1220 use delay processing(do_submit) regardless of whether split_request is applied or not.
+			// use delay processing(do_submit) regardless of whether split_request is applied or not.
 			peer_req->do_submit = true;
 			bsr_queue_peer_request(device, peer_req);
 			return 0;
@@ -3910,12 +3871,10 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 		BSR_FAULT_DT_WR);
 	if (!err) {	
 		if (peer_req->bm_exchanged) {
-			//DW-1904
 			ULONG_PTR in_sync = bsr_set_in_sync(peer_device, sector, size);
 
-			//DW-1815 if the replication is in sync during resync, set it to peer_device with the same current_uuid. set to sync for peer_device that is the same current_uuid.
+			//if the replication is in sync during resync, set it to peer_device with the same current_uuid. set to sync for peer_device that is the same current_uuid.
 			if (is_sync_target(peer_device) && in_sync) {
-				// DW-2042
 #ifdef SPLIT_REQUEST_RESYNC
 				if (peer_device->connection->agreed_pro_version >= 113) {
 					mutex_lock(&device->resync_pending_fo_mutex);
@@ -3937,11 +3896,10 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 #endif
 			}
 
-			//DW-1601 if the status is L_SYNC_TARGET calculate
+			//if the status is L_SYNC_TARGET calculate
 #ifdef SPLIT_REQUEST_RESYNC
 			if (!err) {
 				if (peer_device->connection->agreed_pro_version >= 113 && repl_state == L_SYNC_TARGET) {
-					// BSR-1220
 					mutex_lock(&device->submit_mutex);
 					err = bsr_list_add_marked(peer_device, sector, sector + (size >> 9), size, in_sync);
 					mutex_unlock(&device->submit_mutex);
@@ -3960,7 +3918,6 @@ static int receive_Data(struct bsr_connection *connection, struct packet_info *p
 	bsr_err(9, BSR_LC_REPLICATION, peer_device, "Failed to receive data due to failure to submit I/O request, triggering re-connect");
 	bsr_al_complete_io(__FUNCTION__, device, &peer_req->i);
 
-// BSR-846
 timeout_ee_wait:
 disconnect_during_al_begin_io:
 	spin_lock_irq(&device->resource->req_lock);
@@ -4024,7 +3981,7 @@ bool bsr_rs_should_slow_down(struct bsr_peer_device *peer_device, sector_t secto
 		if (!throttle || throttle_if_app_is_waiting)
 			return throttle;
 	} else {
-		// BSR-838 c-min-rate is now used to ensure a minimum resync rate, and the code below is then removed.
+		// c-min-rate is now used to ensure a minimum resync rate, and the code below is then removed.
 		if (throttle_if_app_is_waiting)
 			return false;
 	}
@@ -4086,7 +4043,6 @@ bool bsr_rs_c_min_rate_throttle(struct bsr_peer_device *peer_device)
 	return false;
 }
 
-// BSR-595
 void verify_skipped_block(struct bsr_peer_device *peer_device,
         sector_t sector, int size, bool acked)
 {
@@ -4134,7 +4090,6 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 	}
 
     bsr_debug_rs("cmd(%s) sector(0x%llx), size(%d)", bsr_packet_name(pi->cmd), (u64)sector, size);
-	// BSR-1395
 	if(pi->cmd != P_OV_REQUEST && pi->cmd != P_OV_REPLY) {
 		enum bsr_disk_state min_d_state;
 		min_d_state = pi->cmd == P_DATA_REQUEST ? D_UP_TO_DATE : D_OUTDATED;
@@ -4192,7 +4147,7 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 	peer_req->i.sector = sector;
 	peer_req->block_id = p->block_id;
 
-	// DW-1961 Save timestamp for IO latency measuremen
+	// Save timestamp for IO latency measuremen
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		peer_req->created_ts = timestamp();
 
@@ -4208,8 +4163,8 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 			peer_device->ov_start_sector = sector;
 			peer_device->ov_position = sector;
 			if (peer_device->connection->agreed_pro_version >= 114) {
-				peer_device->ov_left = (ULONG_PTR)peer_req->block_id; // BSR-118 informs the ov_left value through the block_id value from source.
-				// BSR-1168 fix ov_left_sectors set incorrectly
+				peer_device->ov_left = (ULONG_PTR)peer_req->block_id; // informs the ov_left value through the block_id value from source.
+				// fix ov_left_sectors set incorrectly
 				peer_device->ov_left_sectors = BM_BIT_TO_SECT(peer_device->ov_left);
 			}
 			else
@@ -4247,9 +4202,9 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 		}
 
 		if (pi->cmd == P_RS_THIN_REQ || pi->cmd == P_RS_DATA_REQUEST) {
-			// DW-1857 If P_RS_DATA_REQUEST is received, send P_RS_CANCEL unless L_SYNC_SOURCE.
-			// DW-2055 primary is always the syncsource of resync, so send the resync data.
-			// BSR-657 WFBitMapS status always sends P_RS_CANCEL packet.
+			// If P_RS_DATA_REQUEST is received, send P_RS_CANCEL unless L_SYNC_SOURCE.
+			// primary is always the syncsource of resync, so send the resync data.
+			// WFBitMapS status always sends P_RS_CANCEL packet.
 			if (peer_device->repl_state[NOW] == L_WF_BITMAP_S ||
 				(peer_device->repl_state[NOW] != L_SYNC_SOURCE && device->resource->role[NOW] != R_PRIMARY)) {
 				err = bsr_send_ack(peer_device, P_RS_CANCEL, peer_req);
@@ -4283,8 +4238,8 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 			if (pi->cmd == P_CSUM_RS_REQUEST) {
 				D_ASSERT(device, connection->agreed_pro_version >= 89);
 
-				// BSR-448 Check for io failure on the SyncTarget.
-				// BSR-791 Check only when P_CSUM_RS_REQUEST
+				// Check for io failure on the SyncTarget.
+				// Check only when P_CSUM_RS_REQUEST
 				if (block_id == ID_CSUM_SYNC_IO_ERROR) {
 					bsr_rs_failed_io(peer_device, peer_req->i.sector, peer_req->i.size);
 					goto fail2;
@@ -4340,7 +4295,7 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 	list_add_tail(&peer_req->w.list, &connection->read_ee);
 	spin_unlock_irq(&device->resource->req_lock);
 
-#if 0 // DW-1599 Not use. Secondary node fails SendAsync() 
+#if 0 // Not use. Secondary node fails SendAsync()
 	update_receiver_timing_details(connection, bsr_rs_should_slow_down);
 	if (connection->peer_role[NOW] != R_PRIMARY &&
 	    bsr_rs_should_slow_down(peer_device, sector, false))
@@ -4349,7 +4304,7 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 
 	if (connection->agreed_pro_version >= 110) {
 		if (device->resource->role[NOW] == R_PRIMARY) {
-			// BSR-1160 the same area as the local write request sends rs_cancel.
+			// the same area as the local write request sends rs_cancel.
 			if (overlapping_local_write(device, peer_req)) {
 				err = bsr_send_ack(peer_device, P_RS_CANCEL, peer_req);
 				/* If err is set, we will drop the connection... */
@@ -4359,8 +4314,8 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 
 		/* In BSR we may not sleep here in order to avoid deadlocks.
 		   Instruct the SyncSource to retry */
-		// DW-953 replace bsr_try_rs_begin_io with bsr_rs_begin_io like version 8.4.x for only L_VERIFY_T
-		// BSR-590 replace bsr_rs_begin_io with bsr_try_rs_begin_io due to wait problem with al.
+		// replace bsr_try_rs_begin_io with bsr_rs_begin_io like version 8.4.x for only L_VERIFY_T
+		// replace bsr_rs_begin_io with bsr_try_rs_begin_io due to wait problem with al.
 		if (peer_device->repl_state[NOW] == L_VERIFY_T) {
 			if (bsr_try_rs_begin_io(peer_device, sector, false)) {
 				verify_skipped_block(peer_device, sector, size, true);
@@ -4370,9 +4325,9 @@ static int receive_DataRequest(struct bsr_connection *connection, struct packet_
 		}
 		else {
 #ifdef SPLIT_REQUEST_RESYNC
-			//DW-1601 ID_SYNCER_SPLIT_DONE == ID_SYNCER
+			//ID_SYNCER_SPLIT_DONE == ID_SYNCER
 			if (peer_device->connection->agreed_pro_version >= 113) {
-				// DW-2082 send RS_CANCEL if bitmap replacement is not complete
+				// send RS_CANCEL if bitmap replacement is not complete
 				if (atomic_read(&peer_device->wait_for_recv_bitmap)) {
 					bsr_debug(10, BSR_LC_VERIFY, peer_device, "cancels resync data until the bitmap operation is complete");
 					err = bsr_send_ack(peer_device, P_RS_CANCEL, peer_req);
@@ -4821,7 +4776,7 @@ static bool bsr_history_has_uuid(const u64 *history_uuids, u64 uuid)
 }
 
 /*
- * BSR-1743 A SyncTarget updates its UUID at the end of resync, sends it to the
+ * A SyncTarget updates its UUID at the end of resync, sends it to the
  * SyncSource and commits the update only after P_UUID_ACK. If the connection is
  * lost before the ACK, the target restores the previous current UUID while the
  * source has already rotated that UUID into history.
@@ -4902,7 +4857,6 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 
 	*rule_nr = 20;
 	if (self == UUID_JUST_CREATED) {
-		// BSR-1425
 		if (device->resource->role[NOW] == R_PRIMARY && peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY) 
 			return -1000;
 		bsr_info(190, BSR_LC_RESYNC_OV, device, "The local UUID is in the Initialization state. rule(%d), res(-3)", *rule_nr);
@@ -4911,7 +4865,6 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 
 	*rule_nr = 30;
 	if (peer == UUID_JUST_CREATED) {
-		// BSR-1425
 		if (connection->peer_role[NOW] == R_PRIMARY && device->resource->node_opts.target_only)
 			return -1000;
 		bsr_info(191, BSR_LC_RESYNC_OV, device, "The peer UUID is in the Initialization state. rule(%d), res(3)", *rule_nr);
@@ -4938,10 +4891,9 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 		/* Common power [off|failure]? */
 		*rule_nr = 40;
 
-		// BSR-1071 to prevent duplicate resync, the crashed primary applies only when resync is not in progress.
+		// to prevent duplicate resync, the crashed primary applies only when resync is not in progress.
 		if (!is_sync_source(peer_device)) {
 			if (test_bit(CRASHED_PRIMARY, &device->flags) &&
-				// BSR-175
 				bsr_md_test_peer_flag(peer_device, MDF_CRASHED_PRIMARY_WORK_PENDING)) {
 				if ((peer_device->uuid_flags & UUID_FLAG_CRASHED_PRIMARY) &&
 					test_bit(RESOLVE_CONFLICTS, &connection->transport.flags)) {
@@ -4992,7 +4944,7 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 		return -2;
 	}
 
-	// BSR-1531 If the target has finished resync but is not updated on the source, compare the UUID under the following conditions.
+	// If the target has finished resync but is not updated on the source, compare the UUID under the following conditions.
 	peer = peer_device->bitmap_uuids[node_id] & ~UUID_PRIMARY;
  	for(i = 0; i < HISTORY_UUIDS; i++) {
 		self = bsr_history_uuid(device, i) & ~UUID_PRIMARY;
@@ -5031,7 +4983,7 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 		if (i == device->ldev->md.node_id)
 			continue;
 
-		// DW-1360 need to see bitmap uuid of node which are not assigned to a peer, some of those peers drive me to create new uuid while rotating uuid into their bitmap uuid.
+		// need to see bitmap uuid of node which are not assigned to a peer, some of those peers drive me to create new uuid while rotating uuid into their bitmap uuid.
 		/* Skip bitmap indexes which are not assigned to a peer. */
 		//if (device->ldev->md.peers[i].bitmap_index == -1)
 		//	continue;
@@ -5058,7 +5010,6 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 		return 2;
 	}
 
-	// BSR-1531 
 	self = bsr_bitmap_uuid(peer_device) & ~UUID_PRIMARY;
 	for(i = 0; i < HISTORY_UUIDS; i++) {
 		peer = peer_device->history_uuids[i] & ~UUID_PRIMARY;
@@ -5091,7 +5042,7 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 		return 100;
 	}
 
-	// BSR-1665 Local bitmap UUID matches peer history UUID.
+	// Local bitmap UUID matches peer history UUID.
 	// This indicates a previous resync pattern where peer was source/target.
 	// Treat as split-brain to allow discard-my-data recovery.
 	*rule_nr = 95;
@@ -5108,7 +5059,7 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 		}
 	}
 
-	// BSR-1665 Local history UUID matches peer bitmap UUID.
+	// Local history UUID matches peer bitmap UUID.
 	// This also indicates a previous resync pattern.
 	// Treat as split-brain to allow discard-my-data recovery.
 	*rule_nr = 96;
@@ -5128,12 +5079,10 @@ static int bsr_uuid_compare(struct bsr_peer_device *peer_device,
 	*rule_nr = 100;
 	for (i = 0; i < HISTORY_UUIDS; i++) {
 		self = bsr_history_uuid(device, i) & ~UUID_PRIMARY;
-		// BSR-1166
 		if (self == 0)
 			break;
 		for (j = 0; j < ARRAY_SIZE(peer_device->history_uuids); j++) {
 			peer = peer_device->history_uuids[j] & ~UUID_PRIMARY;
-			// BSR-1166
 			if (peer == 0)
 				break;
 			if (self == peer) {
@@ -5163,10 +5112,8 @@ static void log_handshake(struct bsr_peer_device *peer_device)
 		uuid_flags |= UUID_FLAG_PRIMARY_IO_ERROR;
 	if (bsr_device_stable(device, NULL))
        uuid_flags |= UUID_FLAG_STABLE;
-	// DW-1874
 	if (bsr_md_test_peer_flag(peer_device, MDF_PEER_IN_PROGRESS_SYNC))
 		uuid_flags |= UUID_FLAG_IN_PROGRESS_SYNC;
-	// BSR-1743
 	if (peer_device->connection->agreed_pro_version >= 119 &&
 		bsr_md_test_flag(device, MDF_UUID_ACK_LOST))
 		uuid_flags |= UUID_FLAG_UUID_ACK_LOST;
@@ -5194,18 +5141,17 @@ static int bsr_handshake(struct bsr_peer_device *peer_device,
 		log_handshake(peer_device);
 	spin_unlock_irq(&device->ldev->md.uuid_lock);
 
-	// BSR-1393 reset rule_nr depending on target-only setting. (local target-only : 200, peer target-only : -200) 
+	// reset rule_nr depending on target-only setting. (local target-only : 200, peer target-only : -200)
 	if (hg >= 1 && hg <= 4) {
 		if (device->resource->node_opts.target_only) {
 			bsr_info(238, BSR_LC_RESYNC_OV, device, "but, it does not set syncsource because the local node is target-only. res(200), rule(%d)",  *rule_nr);
-			// BSR-1408 returns the uuid comparison result due to target-only as hg(result) rather than rule_nr.
+			// returns the uuid comparison result due to target-only as hg(result) rather than rule_nr.
 			return 200;
 		}
 	}
 	else if (hg <= -1 && hg >= -4) {
 		if (peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY) {
 			bsr_info(237, BSR_LC_RESYNC_OV, device, "but, it does not set synctarget because the peer node is target-only. res(-200), rule(%d)", *rule_nr);
-			// BSR-1408
 			return -200;
 		}
 	}
@@ -5214,7 +5160,7 @@ static int bsr_handshake(struct bsr_peer_device *peer_device,
 		bsr_info(75, BSR_LC_RESYNC_OV, peer_device, "uuid_compare(%d) by rule %d", hg, *rule_nr);
 
 	
-	// BSR-1213 init sync progresses (not UUID_JUST_CREATED), set start_init_sync 1
+	// init sync progresses (not UUID_JUST_CREATED), set start_init_sync 1
 	if ((hg == -3) 
 		&& !bsr_md_test_peer_flag(peer_device, MDF_PEER_INIT_SYNCT_BEGIN) 
 		&& (bsr_current_uuid(device) != UUID_JUST_CREATED)) {
@@ -5253,7 +5199,7 @@ static int bitmap_mod_after_handshake(struct bsr_peer_device *peer_device, int h
 	UNREFERENCED_PARAMETER(peer_node_id);
 
 	if (hg == 4) {
-#if 0 // DW-1099 copying bitmap has a defect, do sync whole out-of-sync until fixed.
+#if 0 // copying bitmap has a defect, do sync whole out-of-sync until fixed.
 		int from = device->ldev->md.peers[peer_node_id].bitmap_index;
 
 		if (from == -1 || peer_device->bitmap_index == -1)
@@ -5269,7 +5215,7 @@ static int bitmap_mod_after_handshake(struct bsr_peer_device *peer_device, int h
 #endif
 	} else if (hg == -4) {
 
-#if 0 // DW-1099 copying bitmap has a defect, do sync whole out-of-sync until fixed.
+#if 0 // copying bitmap has a defect, do sync whole out-of-sync until fixed.
 		bsr_info(33, BSR_LC_ETC, peer_device, "synced up with node %d in the mean time", peer_node_id);
 		bsr_suspend_io(device, WRITE_ONLY);
 		bsr_bm_slot_lock(peer_device, "bm_clear_many_bits from sync_handshake", BM_LOCK_BULK);
@@ -5280,31 +5226,30 @@ static int bitmap_mod_after_handshake(struct bsr_peer_device *peer_device, int h
 #endif
 
 	} else if (abs(hg) >= 3
-		// BSR-1408
 		&& abs(hg) != 200) {
 		if (hg == -3 &&
 		    bsr_current_uuid(device) == UUID_JUST_CREATED &&
-			// DW-1449 check stable sync source policy first, returning here is supposed to mean other resync is going to be started. (or violates stable sync source policy)
+			// check stable sync source policy first, returning here is supposed to mean other resync is going to be started. (or violates stable sync source policy)
 			(is_resync_running(device) || 
 			!bsr_inspect_resync_side(peer_device, L_SYNC_TARGET, NOW, false)))
 			return 0;
 
-		// DW-1285 If MDF_PEER_INIT_SYNCT_BEGIN is off, It must be first time inital sync case, 
+		// If MDF_PEER_INIT_SYNCT_BEGIN is off, It must be first time inital sync case,
 		// and then set entire oos for fullsync or full used oos for fastsync.
-		// BSR-431 add MDF_PEER_INIT_SYNCT_BEGIN flag check.
+		// add MDF_PEER_INIT_SYNCT_BEGIN flag check.
 		if ((hg == 3 && (peer_device->uuid_flags & UUID_FLAG_INIT_SYNCT_BEGIN)) ||
 			(hg == -3 && bsr_md_test_peer_flag(peer_device, MDF_PEER_INIT_SYNCT_BEGIN)))
 			return 0; 
 
-		// DW-844 check if fast sync is enalbed every time we do initial sync.
+		// check if fast sync is enalbed every time we do initial sync.
 		// set out-of-sync for allocated clusters.
 		if (!isFastInitialSync() ||
-			// BSR-904 on linux, the source node supports fast sync only when it is mounted.
+			// on linux, the source node supports fast sync only when it is mounted.
 #ifdef _LIN
 			(hg > 0 && !isDeviceMounted(device)) ||
 #endif
 			!SetOOSAllocatedCluster(device, peer_device, hg>0?L_SYNC_SOURCE:L_SYNC_TARGET, true, &bSync)) {
-			// BSR-653 whole bitmap set is not performed if is not sync node.
+			// whole bitmap set is not performed if is not sync node.
 			if (bSync) {
 				bsr_info(188, BSR_LC_RESYNC_OV, peer_device, "Writing the whole bitmap, full sync required after bsr_sync_handshake.");
 				if (bsr_bitmap_io(device, &bsr_bmio_set_n_write, "set_n_write from sync_handshake",
@@ -5323,8 +5268,6 @@ static enum bsr_repl_state goodness_to_repl_state(struct bsr_peer_device *peer_d
 	enum bsr_role role = peer_device->device->resource->role[NOW];
 	enum bsr_repl_state rv;
 	
-	// BSR-1393
-	// BSR-1408
 	if (abs(hg) == 200) {
 		rv = L_ESTABLISHED;
 		return rv;
@@ -5354,7 +5297,6 @@ static enum bsr_repl_state goodness_to_repl_state(struct bsr_peer_device *peer_d
 			bsr_uuid_set_bitmap(peer_device, 0);
 			bsr_bm_clear_many_bits(peer_device->device, peer_device->bitmap_index, 0, BSR_END_OF_BITMAP);
 		} else if (bsr_bm_total_weight(peer_device)) {
-			// DW-1843
 			 /* If io-error occurs at the primary and the written oos is synchronized after demotion to secondary, 
 			 * the value of "hg" is sent to 0 because both nodes are in UpToDate state and uuid is the same. 
 			 * Here, we check the value of MDF_PEER_PRIMARY_IO_ERROR, UUID_FLAG_PRIMARY_IO_ERROR, and determine the role.
@@ -5370,7 +5312,7 @@ static enum bsr_repl_state goodness_to_repl_state(struct bsr_peer_device *peer_d
 			else {
 				u64 my_current_uuid = bsr_current_uuid(peer_device->device) & ~UUID_PRIMARY;
 				u64 peer_current_uuid = peer_device->current_uuid & ~UUID_PRIMARY;
-				// DW-1874 If the UUID is the same and the MDF_PEER_IN_PROGRESS_SYNC flag is set, the out of sync is meaningless because resync with other nodes is complete.
+				// If the UUID is the same and the MDF_PEER_IN_PROGRESS_SYNC flag is set, the out of sync is meaningless because resync with other nodes is complete.
 				if (bsr_md_test_peer_flag(peer_device, MDF_PEER_IN_PROGRESS_SYNC) ||
 						peer_device->uuid_flags & UUID_FLAG_IN_PROGRESS_SYNC) {
 					bsr_info(79, BSR_LC_RESYNC_OV, peer_device, "Ended during synchronization and completed resync with other nodes, clearing bitmap UUID and bitmap content (%llu bits)",
@@ -5378,12 +5320,12 @@ static enum bsr_repl_state goodness_to_repl_state(struct bsr_peer_device *peer_d
 					bsr_uuid_set_bitmap(peer_device, 0);
 					bsr_bm_clear_many_bits(peer_device->device, peer_device->bitmap_index, 0, BSR_END_OF_BITMAP);
 				}
-				// BSR-980 remove dummy oos
+				// remove dummy oos
 				else if ((peer_device->device->disk_state[NOW] == D_UP_TO_DATE) &&
 					(peer_disk_state == D_UP_TO_DATE) && (peer_device->repl_state[NOW] == L_OFF) &&
 					(role == R_SECONDARY && peer_role == R_SECONDARY) &&
 					(my_current_uuid == peer_current_uuid) &&
-					// BSR-1395 to prevent the removal of OOS areas set during the verify process, a condition has been introduced.
+					// to prevent the removal of OOS areas set during the verify process, a condition has been introduced.
 					(!bsr_md_test_flag(peer_device->device, MDF_VERIFY_MISMATCH) && !(peer_device->uuid_flags & UUID_FLAG_VERIFY_MISMATCH))) {
 					bsr_info(235, BSR_LC_RESYNC_OV, peer_device, "Both nodes are UpToDate and current uuid is the same, clearing bitmap content (%llu bits)",
 						(unsigned long long)bsr_bm_total_weight(peer_device));
@@ -5397,7 +5339,6 @@ static enum bsr_repl_state goodness_to_repl_state(struct bsr_peer_device *peer_d
 		}
 	}
 
-	// DW-1874	   
 	if (bsr_md_test_peer_flag(peer_device, MDF_PEER_IN_PROGRESS_SYNC))
 		bsr_md_clear_peer_flag(peer_device, MDF_PEER_IN_PROGRESS_SYNC);
 
@@ -5414,7 +5355,7 @@ static void disk_states_to_goodness(struct bsr_device *device,
 	if (*hg != 0 && rule_nr != 40)
 		return;
 
-	// DW-1127 no resync if pdisk is D_UNKNOWN.
+	// no resync if pdisk is D_UNKNOWN.
 	if (peer_disk_state == D_UNKNOWN)
 		return;
 
@@ -5432,7 +5373,6 @@ static void disk_states_to_goodness(struct bsr_device *device,
 	}
 
 	if (p) {
-		// BSR-1393
 		if (!(device->resource->node_opts.target_only || (peer_uuid_flags & UUID_FLAG_TARGET_ONLY))) {
 			bsr_info(81, BSR_LC_RESYNC_OV, device, "Becoming sync %s due to disk states.",
 				*hg > 0 ? "source" : "target");
@@ -5440,7 +5380,7 @@ static void disk_states_to_goodness(struct bsr_device *device,
 	}
 }
 
-// DW-1014 if we determined not to do sync in spite of existing out-of-sync, check couple of more states.
+// if we determined not to do sync in spite of existing out-of-sync, check couple of more states.
 static void various_states_to_goodness(struct bsr_device *device,
 						struct bsr_peer_device *peer_device,
 						enum bsr_disk_state peer_disk_state,
@@ -5464,12 +5404,12 @@ static void various_states_to_goodness(struct bsr_device *device,
 	}
 
 	// 2. compare disk state.
-	// DW-1633 no resync. D_CONSISTENT is temporary state.
+	// no resync. D_CONSISTENT is temporary state.
 	if (peer_disk_state == D_CONSISTENT || disk_state == D_CONSISTENT) {
 		return;
 	}
 	
-	// DW-1127 no resync if pdisk is D_UNKNOWN.	
+	// no resync if pdisk is D_UNKNOWN.
 	if (peer_disk_state != D_UNKNOWN &&
 		peer_disk_state != disk_state &&
 		(peer_disk_state >= D_OUTDATED || disk_state >= D_OUTDATED))
@@ -5479,7 +5419,7 @@ static void various_states_to_goodness(struct bsr_device *device,
 		goto out;
 	}
 	
-	// DW-955 no chance to in-sync consistent sector since peer_in_sync has been left out of receiving while disconnected.
+	// no chance to in-sync consistent sector since peer_in_sync has been left out of receiving while disconnected.
 	// 3. get rid of unnecessary out-of-sync.
 	if (device->disk_state[NOW] == D_UP_TO_DATE &&
 		peer_disk_state == D_UP_TO_DATE &&
@@ -5509,7 +5449,6 @@ static void various_states_to_goodness(struct bsr_device *device,
 	}
 out:
 	if (*hg) {
-		// BSR-1393
 		if (*hg > 0 && device->resource->node_opts.target_only) {
 			*hg = 0;
 		} else if (*hg < 0 && peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY) {
@@ -5530,7 +5469,6 @@ static enum bsr_repl_state bsr_attach_handshake(struct bsr_peer_device *peer_dev
 
 	hg = bsr_handshake(peer_device, &rule_nr, &peer_node_id, true);
 
-	// BSR-1393
 	if (hg < -4 || hg > 4)
 		return -1;
 
@@ -5568,17 +5506,17 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 		return -1;
 	}
 
-	// BSR-1349 since both nodes are in initial UUID state, it does not invoke a function that sets the replication state based on the state.
+	// since both nodes are in initial UUID state, it does not invoke a function that sets the replication state based on the state.
 	if (hg == 0 && rule_nr == 10) {
 		if (device->resource->role[NOW] == R_PRIMARY)
 			bsr_info(233, BSR_LC_RESYNC_OV, device, "Resynchronization state is not set based on disk state because uuid was received during promotion.");
 	} else {
 		disk_states_to_goodness(device, peer_disk_state, peer_device->uuid_flags, &hg, rule_nr);
-		// DW-1014 to trigger sync when hg is 0 and oos exists, check more states as long as 'disk_states_to_goodness' doesn't cover all situations.
+		// to trigger sync when hg is 0 and oos exists, check more states as long as 'disk_states_to_goodness' doesn't cover all situations.
 		various_states_to_goodness(device, peer_device, peer_disk_state, peer_role, &hg);
 	}
 	
-	// It will not be used for a while because DW-1195 reproduced.
+	// Keep this check disabled to avoid a regression.
 	/*
 	if (hg == 100 && (!bsr_device_stable(device, NULL) || !(peer_device->uuid_flags & UUID_FLAG_STABLE))) {
 		bsr_warn(77, BSR_LC_ETC, device, "Ignore split-brain, for now, at least one side unstable");
@@ -5593,7 +5531,7 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 	nc = rcu_dereference(connection->transport.net_conf);
 	always_asbp = nc->always_asbp;
 	rr_conflict = nc->rr_conflict;
-	// BSR-734 fix potential DV bugcheck occurrence 
+	// fix potential DV bugcheck occurrence
 	rcu_read_unlock();
 
 	if (hg == 100 || (hg == -100 && always_asbp)) {
@@ -5616,7 +5554,6 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 			bsr_warn(19, BSR_LC_CONNECTION, device, "split-brain detected, %d primaries, "
 			     "automatically solved. Sync from %s node",
 			     pcount, (hg < 0) ? "peer" : "this");
-			// BSR-734
 			notify_split_brain(connection, "automatically");
 			if (forced) {
 				bsr_warn(20, BSR_LC_CONNECTION, device, "Doing a full sync, since"
@@ -5627,14 +5564,13 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 	}
 
 	if (hg == -100) {
-		// DW-1221 If DISCARD_MY_DATA bit is set on both nodes, dropping connection.
+		// If DISCARD_MY_DATA bit is set on both nodes, dropping connection.
 		if (test_bit(DISCARD_MY_DATA, &peer_device->flags) &&
 			(peer_device->uuid_flags & UUID_FLAG_DISCARD_MY_DATA)) {
 			bsr_err(7, BSR_LC_CONNECTION, connection, "Failed to bsr handshake due to incompatible %s settings so drop connection", "discard-my-data");
 			return -1;
 		}
 
-		// BSR-1440
 		if (test_bit(DISCARD_MY_DATA, &peer_device->flags) &&
 			(peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY)) {
 			connection->last_error = C_DISCARD_MY_DATA;
@@ -5659,11 +5595,10 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 			bsr_warn(21, BSR_LC_CONNECTION, device, "split-brain detected, manually solved. "
 			     "Sync from %s node",
 			     (hg < 0) ? "peer" : "this");
-			// BSR-734
 			notify_split_brain(connection, "manually");
 		}
 	} 
-	// BSR-735 when executing discard-my-data, if peer is primary, it becomes SyncTarget even if it is not split-brain.
+	// when executing discard-my-data, if peer is primary, it becomes SyncTarget even if it is not split-brain.
 	else if ((hg <= -2 || hg >= 2) &&
 		(device->resource->role[NOW] == R_PRIMARY || connection->peer_role[NOW] == R_PRIMARY)) {
 		if (test_bit(DISCARD_MY_DATA, &peer_device->flags)) {
@@ -5671,7 +5606,7 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 				bsr_info(32, BSR_LC_CONNECTION, device, "I shall become SyncTarget, because the discard_my_data flag is set and the peer is primary.");
 				hg = -2;
 			}
-			// BSR-1155 if resync is required, disconnect if vitim(discard-my-data) is not synctarget
+			// if resync is required, disconnect if vitim(discard-my-data) is not synctarget
 			if (0 < hg) {
 				connection->last_error = C_DISCARD_MY_DATA;
 				bsr_err(34, BSR_LC_CONNECTION, device, "cannot be set to victim node (discard-my-data).");
@@ -5687,10 +5622,10 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 			}
 		}
 	}
-	// DW-1221 If split-brain not detected, clearing DISCARD_MY_DATA bit.
+	// If split-brain not detected, clearing DISCARD_MY_DATA bit.
 	else {
 		if (test_bit(DISCARD_MY_DATA, &peer_device->flags)) {
-			// BSR-1155 if resync is required, disconnect if vitim(discard-my-data) is not synctarget
+			// if resync is required, disconnect if vitim(discard-my-data) is not synctarget
 			if (0 < hg) {
 				connection->last_error = C_DISCARD_MY_DATA;
 				bsr_err(35, BSR_LC_CONNECTION, device, "cannot be set to victim node (discard-my-data)");
@@ -5702,9 +5637,7 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 
 	if (hg == -100) {
 		bsr_alert(8, BSR_LC_CONNECTION, device, "split-brain detected but unresolved, dropping connection");
-		// BSR-892
 		connection->last_error = C_SPLIT_BRAIN;
-		// BSR-734
 		notify_split_brain(connection, "no");
 		bsr_khelper(NULL, device, connection, "split-brain");
 		return -1;
@@ -5717,7 +5650,6 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 			if (rr_conflict == ASB_CALL_HELPER)
 				bsr_khelper(NULL, device, connection, "pri-lost");
 			bsr_err(28, BSR_LC_CONNECTION, device, "Failed to bsr handshake due to I shall become synctarget, but I am primary. disk(%s)", bsr_disk_str(device->disk_state[NOW]));
-			// BSR-1140
 			connection->last_error = C_SYNC_TARGET_PRIMARY;
 			return -1;
 		} else if (rr_conflict == ASB_VIOLENTLY) {
@@ -5726,10 +5658,10 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 		}
 	}
 
-	// DW-1657 If an inconsistent node tries to become a SyncSource, it will disconnect.
+	// If an inconsistent node tries to become a SyncSource, it will disconnect.
 	if (hg == 3 && device->disk_state[NOW] < D_OUTDATED && 
 		bsr_current_uuid(peer_device->device) != UUID_JUST_CREATED) {
-		// BSR-900 when it is unstable, resync does not proceed with logic afterwards, so the connection is disconnected only when it is in the stable state.
+		// when it is unstable, resync does not proceed with logic afterwards, so the connection is disconnected only when it is in the stable state.
 		if (bsr_inspect_resync_side(peer_device, L_SYNC_SOURCE, NOW, false)) {
 			bsr_err(29, BSR_LC_CONNECTION, device, "Failed to bsr handshake due to I shall become SyncSource, but I am inconsistent. disk(%s)", bsr_disk_str(device->disk_state[NOW]));
 			return -1;
@@ -5737,7 +5669,6 @@ static enum bsr_repl_state bsr_sync_handshake(struct bsr_peer_device *peer_devic
 	}
 
 	if (hg == -3 && peer_device->uuid_flags & UUID_FLAG_INCONSISTENT) {
-		// BSR-900
 		if (bsr_inspect_resync_side(peer_device, L_SYNC_TARGET, NOW, false)) {
 			bsr_err(30, BSR_LC_CONNECTION, device, "Failed to bsr handshake due to I shall become SyncTarget, but peer is inconsistent. disk(%s)", bsr_disk_str(device->disk_state[NOW]));
 			return -1;
@@ -5896,7 +5827,7 @@ static int receive_protocol(struct bsr_connection *connection, struct packet_inf
 
 	if (mutex_lock_interruptible(&connection->resource->conf_update)) {
 		bsr_err(16, BSR_LC_PROTOCOL, connection, "Failed to receive protocol due to interrupted while waiting for configure update");
-		// BSR-628 memory deallocation
+		// memory deallocation
 		bsr_kfree(new_net_conf);
 		goto disconnect;
 	}
@@ -5915,7 +5846,7 @@ static int receive_protocol(struct bsr_connection *connection, struct packet_inf
 	synchronize_rcu_w32_wlock();
 #endif
 	rcu_assign_pointer(connection->transport.net_conf, new_net_conf);
-#ifdef _WIN // DW-656  
+#ifdef _WIN
 	synchronize_rcu(); 
 #endif
 	mutex_unlock(&connection->mutex[DATA_STREAM]);
@@ -5932,7 +5863,7 @@ static int receive_protocol(struct bsr_connection *connection, struct packet_inf
 		bsr_info(17, BSR_LC_PROTOCOL, connection, "peer data-integrity-alg: %s",
 			  integrity_alg[0] ? integrity_alg : "(none)");
 
-#ifdef _LIN // DW-656  
+#ifdef _LIN
 	synchronize_rcu(); 
 #endif
 	bsr_kfree(old_net_conf);
@@ -6142,7 +6073,6 @@ static int receive_SyncParam(struct bsr_connection *connection, struct packet_in
 			}
 		}
 
-		// BSR-587
 		if (apv >= 114 && new_peer_device_conf) {
 			new_peer_device_conf->ov_req_num = be32_to_cpu(p->ov_req_num);
 			new_peer_device_conf->ov_req_interval = be32_to_cpu(p->ov_req_interval);
@@ -6387,7 +6317,6 @@ static int receive_sizes(struct bsr_connection *connection, struct packet_info *
 	is_handshake = (peer_device->repl_state[NOW] == L_OFF);
 	/* Maybe the peer knows something about peers I cannot currently see. */
 	ddsf |= DDSF_IGNORE_PEER_CONSTRAINTS;
-	// DW-1799
 	set_bit(INITIAL_SIZE_RECEIVED, &peer_device->flags); 
 	if (get_ldev(device)) {
 		sector_t new_size;
@@ -6427,7 +6356,7 @@ static int receive_sizes(struct bsr_connection *connection, struct packet_info *
 		   But allow online shrinking if we are connected. */
 		if (new_size < cur_size &&
 		    device->disk_state[NOW] >= D_OUTDATED &&
-			// DW-1469 allowed if discard_my_data option.
+			// allowed if discard_my_data option.
 			!test_bit(DISCARD_MY_DATA, &peer_device->flags) &&
 		    peer_device->repl_state[NOW] < L_ESTABLISHED) {
 			bsr_err(35, BSR_LC_PROTOCOL, peer_device, "Failed receive sizes due to the peer's disk size is too small. new(%llu), current(%llu) bytes",
@@ -6480,7 +6409,6 @@ static int receive_sizes(struct bsr_connection *connection, struct packet_info *
 			should_send_sizes = true;
 
 		if (dd == DS_ERROR) {
-			// BSR-95
 			goto disconnect;
 		}
 		bsr_md_sync_if_dirty(device);
@@ -6501,7 +6429,7 @@ static int receive_sizes(struct bsr_connection *connection, struct packet_info *
 		size = min_not_zero(size, p_size);
 
 		if (size != cur_size) {
-			// DW-2153 Ignores the 0 size provided by the diskless peer.
+			// Ignores the 0 size provided by the diskless peer.
 			if (p_size == 0) {
 				bsr_info(69, BSR_LC_PROTOCOL, peer_device, "Ignored peer device size. peer disk state(%s)", bsr_disk_str(peer_device->disk_state[NOW]));
 			} else {
@@ -6591,10 +6519,9 @@ static void bsr_resync(struct bsr_peer_device *peer_device,
 	new_repl_state = hg < -4 || hg > 4 ? -1 : goodness_to_repl_state(peer_device, peer_role, peer_device->disk_state[NOW], hg);
 
 	if (new_repl_state == -1) {
-		// BSR-1393
 		if (abs(hg) != 200) {
 			bsr_info(87, BSR_LC_RESYNC_OV, peer_device, "Disconnecting the connection as an unexpected result of the handshake. repl state(%d)", new_repl_state);
-			// DW-1360 destroy connection for conflicted data.
+			// destroy connection for conflicted data.
 			change_cstate_ex(peer_device->connection, C_DISCONNECTING, CS_HARD);
 		}
 		return;
@@ -6606,7 +6533,7 @@ static void bsr_resync(struct bsr_peer_device *peer_device,
 	peer_disk_state = peer_device->disk_state[NOW];
 	if (new_repl_state == L_ESTABLISHED && peer_disk_state >= D_CONSISTENT &&
 		peer_device->device->disk_state[NOW] == D_OUTDATED &&
-		// BSR-1393 Check not only the status, but also uuid, oos.
+		// Check not only the status, but also uuid, oos.
 		(peer_device->current_uuid == bsr_current_uuid(peer_device->device) && !peer_device->comm_bm_set && !peer_device->dirty_bits)) {
 		/* No resync with up-to-date peer -> I should be consistent or up-to-date as well.
 		   Note: Former unstable (but up-to-date) nodes become consistent for a short
@@ -6624,13 +6551,13 @@ static void bsr_resync(struct bsr_peer_device *peer_device,
 		/* Those events might happen very quickly. In case we are still processing
 		   the previous resync we need to re-enter that state. Schedule sending of
 		   the bitmap here explicitly */
-		// DW-2026 remove unnecessary resync again
+		// remove unnecessary resync again
 		//peer_device->resync_again++;
 		bsr_info(90, BSR_LC_RESYNC_OV, peer_device, "Resync is already in progress.");
 	}
 }
 
-// DW-1315 we got new authoritative node, compare bitmap and start resync.
+// we got new authoritative node, compare bitmap and start resync.
 static void bsr_resync_authoritative(struct bsr_peer_device *peer_device, enum bsr_repl_state side)
 {
 	enum bsr_repl_state new_repl_state;
@@ -6647,7 +6574,6 @@ static void bsr_resync_authoritative(struct bsr_peer_device *peer_device, enum b
 	hg = bsr_handshake(peer_device, &rule_nr, &peer_node_id, false);
 
 	if (abs(hg) >= 100)	{
-		// BSR-1430
 		struct bsr_device *device = peer_device->device;
 		if (hg == -200 && peer_device->device->resource->role[NOW] == R_PRIMARY) {
 			bsr_err(28, BSR_LC_CONNECTION, device, "Failed to bsr handshake due to I shall become synctarget, but I am primary. disk(%s)", bsr_disk_str(device->disk_state[NOW]));
@@ -6655,12 +6581,11 @@ static void bsr_resync_authoritative(struct bsr_peer_device *peer_device, enum b
 			change_cstate_ex(peer_device->connection, C_DISCONNECTING, CS_HARD);
 		}
 
-		// BSR-1408
 		if (abs(hg) == 200) {
 			bsr_err(243, BSR_LC_RESYNC_OV, peer_device, "Unable to start resync because the target only property is set. hg(%d), rule(%d)", hg, rule_nr);
 		} else {
 			bsr_err(92, BSR_LC_RESYNC_OV, peer_device, "Can not start resync due to unexpected handshake result(%d)", hg);
-			// DW-1360 destroy connection for conflicted data.
+			// destroy connection for conflicted data.
 			change_cstate_ex(peer_device->connection, C_DISCONNECTING, CS_HARD);
 		}
 		return;
@@ -6677,7 +6602,7 @@ static void bsr_resync_authoritative(struct bsr_peer_device *peer_device, enum b
 
 	rv = change_repl_state(__FUNCTION__, peer_device, new_repl_state, CS_VERBOSE);
 	if (rv == SS_NOTHING_TO_DO || rv == SS_RESYNC_RUNNING) {
-		// DW-2026 remove unnecessary resync again
+		// remove unnecessary resync again
 		//peer_device->resync_again++;
 		bsr_info(99, BSR_LC_RESYNC_OV, peer_device, "Resync is already in progress.");
 	}
@@ -6697,7 +6622,7 @@ static void update_bitmap_slot_of_peer(struct bsr_peer_device *peer_device, int 
 		peer_device2 = peer_device_by_node_id(peer_device->device, node_id);
 		if (peer_device2) {
 			int node_id2 = peer_device->connection->peer_node_id;
-			// BSR-1164 prevent sb between secondary 
+			// prevent sb between secondary
 			// cleared only if current_uuid of peer_device and peer_device2 are the same.
 			if (peer_device->current_uuid != 0 && peer_device2->current_uuid != 0 &&
 				(peer_device->current_uuid & ~UUID_PRIMARY) == (peer_device2->current_uuid & ~UUID_PRIMARY)) {
@@ -6843,7 +6768,6 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 	u64 bitmap_uuids_mask;
 	struct bsr_peer_md *peer_md = NULL;
 	struct bsr_device *device;
-	// BSR-1393
 	bool old_target_only = false; 
 	bool new_target_only = false;
 
@@ -6853,17 +6777,15 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 
 	device = peer_device->device;
 
-	// BSR-1393
 	old_target_only = peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY;
 
 	peer_device->current_uuid = be64_to_cpu(p->current_uuid);
 	peer_device->dirty_bits = be64_to_cpu(p->dirty_bits);
 
-	// DW-1315 need to update authoritative nodes earlier than uuid flag.
+	// need to update authoritative nodes earlier than uuid flag.
 	peer_device->uuid_authoritative_nodes = (p->uuid_flags & UUID_FLAG_STABLE) ? 0 : be64_to_cpu(p->node_mask);
 
 	peer_device->uuid_flags = be64_to_cpu(p->uuid_flags);
-	// BSR-1393
 	new_target_only = peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY;
 	
 	bitmap_uuids_mask = be64_to_cpu(p->bitmap_uuids_mask);
@@ -6925,15 +6847,14 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 		change_cstate_ex(connection, C_DISCONNECTING, CS_HARD);
 		return err;
 	}
-	// DW-1306 to avoid race with removing flag in sanitize_state(Linux bsr commit:7d60f61). with got stable flag, need resync after unstable to be triggered.
+	// to avoid race with removing flag in sanitize_state(Linux bsr commit:7d60f61). with got stable flag, need resync after unstable to be triggered.
 	if (be64_to_cpu(p->uuid_flags) & UUID_FLAG_GOT_STABLE &&
-		// DW-891
 		!test_bit(RECONCILIATION_RESYNC, &peer_device->flags)) {	
 		struct bsr_device *device = peer_device->device;
 		
 		if (peer_device->repl_state[NOW] == L_ESTABLISHED &&
 		    bsr_device_stable(device, NULL) && get_ldev(device)) {
-			// DW-1666 The local state value is not updated on the peer, resulting in the CONSISTNET state after sending bsr_send_uuids (UUID_FLAG_RESYNC, 0).
+			// The local state value is not updated on the peer, resulting in the CONSISTNET state after sending bsr_send_uuids (UUID_FLAG_RESYNC, 0).
 			// Local status updates are sent from a separate thread to a peer and issues arise due to time differences.
 			// Send local state to peer before sending bsr_send_uids (UUID_FLAG_RESYNC, 0) for issue resolution.
 			bsr_send_state(peer_device, bsr_get_device_state(device, NOW));
@@ -6945,9 +6866,8 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 	
 
 	if (peer_device->uuid_flags & UUID_FLAG_RESYNC &&
-		// DW-1315 UUID_FLAG_RESYNC is also used to start resync when authoritative node is changed, do not trigger resync here.
+		// UUID_FLAG_RESYNC is also used to start resync when authoritative node is changed, do not trigger resync here.
 		!(peer_device->uuid_flags & UUID_FLAG_AUTHORITATIVE) &&
-		// DW-891
 		!test_bit(RECONCILIATION_RESYNC, &peer_device->flags)) {
 		if (get_ldev(device)) {
 			bool dp = peer_device->uuid_flags & UUID_FLAG_DISKLESS_PRIMARY;
@@ -6956,7 +6876,6 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 		}
 	}
 
-	// BSR-1056
 	if (peer_device->uuid_flags & UUID_FLAG_SEND_IT_TO_ME) {
 		if (bsr_device_stable(device, NULL) &&
 			!(peer_device->repl_state[NOW] == L_SYNC_TARGET || peer_device->repl_state[NOW] == L_PAUSED_SYNC_T) &&
@@ -6966,7 +6885,7 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 			put_ldev(__FUNCTION__, device);
 		}
 	}
-	// DW-1315 abort resync if peer gets unsyncable state.
+	// abort resync if peer gets unsyncable state.
 	if ((peer_device->repl_state[NOW] >= L_STARTING_SYNC_S && peer_device->repl_state[NOW] <= L_WF_BITMAP_T) ||
 		(peer_device->repl_state[NOW] >= L_SYNC_SOURCE && peer_device->repl_state[NOW] <= L_PAUSED_SYNC_T))	{
 		if (!bsr_inspect_resync_side(peer_device, peer_device->repl_state[NOW], NOW, false)) {
@@ -6981,7 +6900,7 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 		}
 	}
 
-	// DW-1315 resume resync when one node became peer's authoritative node.
+	// resume resync when one node became peer's authoritative node.
 	if ((peer_device->uuid_flags & UUID_FLAG_AUTHORITATIVE)) {	
 		if (peer_device->uuid_flags & UUID_FLAG_RESYNC) {
 			if (get_ldev(device)) {
@@ -6999,11 +6918,11 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 		}
 	}
 
-	// BSR-1393 when target-only is released,send UUID_FLAG_AUTHORITATIVE to see if it is resync.
+	// when target-only is released,send UUID_FLAG_AUTHORITATIVE to see if it is resync.
 	if (old_target_only && !new_target_only)
 		bsr_send_uuids(peer_device, UUID_FLAG_AUTHORITATIVE, 0, NOW);
 	else if (!old_target_only && new_target_only) {
-		// BSR-1393 stop resync when target-only is set on the syncsource node.
+		// stop resync when target-only is set on the syncsource node.
 		if (peer_device->repl_state[NOW] == L_SYNC_TARGET || peer_device->repl_state[NOW] == L_PAUSED_SYNC_T) {
 			unsigned long irq_flags;
 
@@ -7013,7 +6932,6 @@ static int receive_uuids110(struct bsr_connection *connection, struct packet_inf
 		}
 	}
 
-	// BSR-863
 	if (connection->agreed_pro_version >= 115 && !err)
 		bsr_send_uuid_ack(connection);
 
@@ -7331,7 +7249,6 @@ int abort_nested_twopc_work(struct bsr_work *work, int cancel)
 		resource->remote_state_change = false;
 		resource->twopc_reply.initiator_node_id = -1;
 		list_for_each_entry_safe_ex(struct bsr_connection, connection, tmp, &resource->twopc_parents, twopc_parent_list) {
-			// DW-1480
 			list_del(&connection->twopc_parent_list);
 			kref_debug_put(&connection->kref_debug, 9);
 			kref_put(&connection->kref, bsr_destroy_connection);
@@ -7493,14 +7410,14 @@ check_concurrent_transactions(struct bsr_resource *resource, struct bsr_connecti
 
 		return CSC_REJECT;
 	}
-	// BSR-1012 if a connection twopc prepare from a connected node is received from another node and then a connection twopc prepare from a connected node is received, the connection twopc prepare from the other node is erased.
+	// if a connection twopc prepare from a connected node is received from another node and then a connection twopc prepare from a connected node is received, the connection twopc prepare from the other node is erased.
 	if (new_r->tid != ongoing->tid) {
 		union bsr_state val = { { 0, } };
 		val.i = be32_to_cpu(p->val);
 		if ((connection->cstate[NOW] == C_CONNECTING) && (new_r->initiator_node_id == ongoing->initiator_node_id) && (ongoing->target_node_id != (int)resource->res_opts.node_id) &&
 			(new_r->target_node_id == (int)resource->res_opts.node_id) && (val.conn == C_CONNECTED) && !ongoing->is_disconnect) {
 			bsr_info(59, BSR_LC_TWOPC, connection, "[TWOPC] CSC_CLEAR. new tid(%u), on going tid(%u)", new_r->tid, ongoing->tid);
-			// BSR-1012 clears connection twopc received from a node other than the connection node for quick connection.
+			// clears connection twopc received from a node other than the connection node for quick connection.
 			return CSC_CLEAR;
 		}
 		else {
@@ -7632,7 +7549,7 @@ static int queued_twopc_work(struct bsr_work *w, int cancel)
 
 		kref_put(&connection->kref, bsr_destroy_connection);
 
-		// DW-1466 need to clear starting_queued_twopc when it is being freed.
+		// need to clear starting_queued_twopc when it is being freed.
 		spin_lock_irq(&resource->req_lock);
 		if (resource->starting_queued_twopc == q)
 			resource->starting_queued_twopc = NULL;
@@ -7682,7 +7599,7 @@ void queued_twopc_timer_fn(BSR_TIMER_FN_ARG)
 			resource->starting_queued_twopc = q; 
 			list_del(&q->w.list);
 		}
-		// DW-1467 If you add q not deleted from queued_twopc list to work list, queued_twopc list will be broken.
+		// If you add q not deleted from queued_twopc list to work list, queued_twopc list will be broken.
 		else {
 			q = NULL;
 		}
@@ -7791,7 +7708,7 @@ static void nested_twopc_abort(struct bsr_resource *resource, int vnr, enum bsr_
 	target_node_id = be32_to_cpu(request->target_node_id);
 	spin_unlock_irq(&resource->req_lock);
 
-	// DW-2029 send a twopc request to target node first
+	// send a twopc request to target node first
 	if (target_node_id != -1) {
 		connection = bsr_connection_by_node_id(resource, target_node_id);
 		if (connection && (reach_immediately & NODE_MASK(connection->peer_node_id)))
@@ -7989,7 +7906,7 @@ static int process_twopc(struct bsr_connection *connection,
 			bsr_debug(51, BSR_LC_TWOPC, connection, "Ignoring %s packet %u",
 				   bsr_packet_name(pi->cmd),
 				   reply->tid);
-			// DW-1291 provide LastPrimary Information for Peer Primary P_TWOPC_COMMIT
+			// provide LastPrimary Information for Peer Primary P_TWOPC_COMMIT
 			if(resource->role[NEW] == R_SECONDARY && reply->primary_nodes != 0 ) {
 				struct bsr_device *device;
 				int vnr;
@@ -8006,7 +7923,7 @@ static int process_twopc(struct bsr_connection *connection,
 				} 
 			}
 
-			// DW-2029 reconnect if twopc(L_STARTING_SYNC_S) commit have already timed out
+			// reconnect if twopc(L_STARTING_SYNC_S) commit have already timed out
 			if (resource->twopc_type == TWOPC_STATE_CHANGE && pi->cmd == P_TWOPC_COMMIT) {
 				mask.i = be32_to_cpu(p->mask);
 				val.i = be32_to_cpu(p->val);
@@ -8128,7 +8045,7 @@ static int process_twopc(struct bsr_connection *connection,
 				if (!reply_cmd) {
 					kref_get(&connection->kref);
 					kref_debug_get(&connection->kref_debug, 9);
-					// DW-1480 Do not add duplicate twopc_parent_list to twopc_parents.
+					// Do not add duplicate twopc_parent_list to twopc_parents.
 					if(list_add_valid(&connection->twopc_parent_list, &resource->twopc_parents)) {	
 						list_add(&connection->twopc_parent_list,
 							&resource->twopc_parents);
@@ -8149,7 +8066,7 @@ static int process_twopc(struct bsr_connection *connection,
 					/* if a node sends us a prepare, that means he has
 					prepared this himsilf successfully. */
 					
-					// DW-1411 Not supported dual primaries, set TWOPC_NO bit when local node is Primary. 
+					// Not supported dual primaries, set TWOPC_NO bit when local node is Primary.
 					if (resource->role[NOW] == R_PRIMARY && val.role == R_PRIMARY){
 						set_bit(TWOPC_NO, &connection->flags);
 					}
@@ -8298,7 +8215,6 @@ static int process_twopc(struct bsr_connection *connection,
 		if (flags & CS_PREPARED)
 			reply->primary_nodes = be64_to_cpu(p->primary_nodes);
 
-		// BSR-894 
 #ifdef _WIN
 		if (reply->is_disconnect && affected_connection) {
 			if (pi->cmd == P_TWOPC_PREPARE) {
@@ -8324,7 +8240,7 @@ static int process_twopc(struct bsr_connection *connection,
 		break;
 	}
 
-	// DW-1948 set standalone and split-brain after two primary check
+	// set standalone and split-brain after two primary check
 	if (rv == SS_TWO_PRIMARIES) {
 		if ((flags & CS_PREPARE) &&
 			mask.role == role_MASK && val.role == R_PRIMARY &&
@@ -8334,7 +8250,6 @@ static int process_twopc(struct bsr_connection *connection,
 		} else {
 			change_cstate_ex(connection, C_DISCONNECTING, CS_HARD);
 			bsr_alert(29, BSR_LC_TWOPC, connection, "split-brain close the connection with two or more primary settings.");
-			// BSR-734
 			notify_split_brain(connection, "no");
 			bsr_khelper(NULL, NULL, connection, "split-brain");
 			return 0;
@@ -8345,7 +8260,7 @@ static int process_twopc(struct bsr_connection *connection,
 		spin_lock_irq(&resource->req_lock);
 		kref_get(&connection->kref);
 		kref_debug_get(&connection->kref_debug, 9);
-		// DW-1480 Do not add duplicate twopc_parent_list to twopc_parents.
+		// Do not add duplicate twopc_parent_list to twopc_parents.
 		if (list_add_valid(&connection->twopc_parent_list, &resource->twopc_parents)) {						
 			list_add(&connection->twopc_parent_list, &resource->twopc_parents);
 		}
@@ -8362,7 +8277,7 @@ static int process_twopc(struct bsr_connection *connection,
 		} else {
 			enum bsr_packet cmd = (rv == SS_IN_TRANSIENT_STATE) ?
 				P_TWOPC_RETRY : P_TWOPC_NO;
-			// DW-1411 when we get the prepare packet mutiple times, miss set twopc_prepare_reply_cmd. 
+			// when we get the prepare packet mutiple times, miss set twopc_prepare_reply_cmd.
 			if (cmd == P_TWOPC_NO)
 				resource->twopc_prepare_reply_cmd = cmd;
 			
@@ -8387,7 +8302,7 @@ static int process_twopc(struct bsr_connection *connection,
 
 		clear_remote_state_change(resource);
 
-		// DW-1291 provide LastPrimary Information for Peer Primary P_TWOPC_COMMIT
+		// provide LastPrimary Information for Peer Primary P_TWOPC_COMMIT
 		if( (resource->role[NEW] != R_PRIMARY) && (reply->primary_nodes != 0) ) {
 			struct bsr_device *device;
 			int vnr;
@@ -8445,7 +8360,6 @@ static void try_to_get_resynced(struct bsr_device *device)
 			hg = bsr_uuid_compare(peer_device, &rule_nr, &peer_node_id);
 			bsr_info(3, BSR_LC_STATE, peer_device, "uuid_compare(%d) by rule %d", hg, rule_nr);
 			if (hg <= 0 && hg > best_hg
-				// BSR-1393
 				&& !(peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY)) {
 				best_hg = hg;
 				best_peer_device = peer_device;
@@ -8474,7 +8388,6 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 	enum bsr_disk_state peer_disk_state, new_disk_state = D_MASK;
 	enum bsr_repl_state old_repl_state, new_repl_state;
 	bool peer_was_resync_target, try_to_get_resync = false;
-	// BSR-1074
 	bool consider_resync = true;
 	bool skip_resync  = false;
 	int rv;
@@ -8515,7 +8428,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 			D_INCONSISTENT : D_CONSISTENT;
 		bsr_info(4, BSR_LC_STATE, device, "Real peer disk state = %s", bsr_disk_str(peer_disk_state));
 	}
-	// DW-2054 if state is received in D_ATTACHING condition, it induces re-connection.
+	// if state is received in D_ATTACHING condition, it induces re-connection.
 	else if (device->disk_state[NOW] == D_ATTACHING) {
 		bsr_info(5, BSR_LC_STATE, device, "Reconnect because initialization packets were received in D_ATTACHING state");
 		change_cstate_ex(peer_device->connection, C_NETWORK_FAILURE, CS_HARD);
@@ -8528,7 +8441,6 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 	spin_unlock_irq(&resource->req_lock);
  retry:
 	new_repl_state = max_t(enum bsr_repl_state, old_peer_state.conn, L_OFF);
-	// BSR-1019
 	old_repl_state = peer_device->repl_state[NOW];
 
 	/* If some other part of the code (ack_receiver thread, timeout)
@@ -8582,7 +8494,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 				if (bsr_bm_total_weight(peer_device) > peer_device->rs_failed)
 #ifdef _DEBUG_OOS
 				{
-					// DW-1199 print log for remaining out-of-sync to recogsize which sector has to be traced
+					// print log for remaining out-of-sync to recogsize which sector has to be traced
 					bsr_info(94, BSR_LC_RESYNC_OV, peer_device, "FIXME, SyncSource still sees bits set.total(%llu), failed(%llu)", bsr_bm_total_weight(peer_device), peer_device->rs_failed);
 					if (atomic_read(&g_debug_output_category) & 1 << BSR_LC_OUT_OF_SYNC) {
 						ULONG_PTR bit = 0;
@@ -8614,7 +8526,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		}
 	}
 
-	// BSR-52 stop verify by the peer
+	// stop verify by the peer
 	if((old_peer_state.conn == L_VERIFY_S || old_peer_state.conn == L_VERIFY_T) && 
 		peer_state.conn == L_ESTABLISHED && peer_device->ov_left)
 		new_repl_state = L_ESTABLISHED;
@@ -8631,16 +8543,16 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 
 	/* Start resync after AHEAD/BEHIND */
 	if (connection->agreed_pro_version >= 110 &&
-		// DW-1085 fix resync stop in the state of 'PausedSyncS/Behind'.
+		// fix resync stop in the state of 'PausedSyncS/Behind'.
 		// L_PAUSED_SYNC_S also call bsr_start_resync(). L_BEHIND will transition to L_PAUSED_SYNC_T.
 		(peer_state.conn == L_SYNC_SOURCE || peer_state.conn == L_PAUSED_SYNC_S) &&
-		// DW-2003 resync is also initiated when the current status is L_ESTABLISHED.
+		// resync is also initiated when the current status is L_ESTABLISHED.
 		(old_peer_state.conn == L_ESTABLISHED || old_peer_state.conn == L_BEHIND)) {
 
-		// BSR-789 resync starts only when the peer's replication state changes from Ahead to SyncSource.
-		// BSR-853 resync starts even when oos is set (related to DW-2058)
+		// resync starts only when the peer's replication state changes from Ahead to SyncSource.
+		// resync starts even when oos is set
 		if (peer_device->last_repl_state == L_AHEAD || bsr_bm_total_weight(peer_device)) {
-			bsr_info(95, BSR_LC_RESYNC_OV, peer_device, "Peer is SyncSource. change to SyncTarget"); // DW-1518
+			bsr_info(95, BSR_LC_RESYNC_OV, peer_device, "Peer is SyncSource. change to SyncTarget");
 			bsr_start_resync(peer_device, L_SYNC_TARGET);
 			peer_device->last_repl_state = peer_state.conn;
 			return 0;
@@ -8664,10 +8576,9 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 
 	if (peer_state.conn == L_AHEAD) {
 		if (old_peer_state.conn != L_BEHIND) {
-			bsr_info(23, BSR_LC_REPLICATION, peer_device, "Peer is Ahead. change to Behind mode"); // DW-1518
+			bsr_info(23, BSR_LC_REPLICATION, peer_device, "Peer is Ahead. change to Behind mode");
 		}
 		new_repl_state = L_BEHIND;
-		// BSR-842
 #ifdef SPLIT_REQUEST_RESYNC
 		if (peer_device && peer_device->connection->agreed_pro_version >= 115) {
 			atomic_set(&peer_device->wait_for_out_of_sync, 1);
@@ -8683,9 +8594,8 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		consider_resync = (old_peer_state.conn < L_ESTABLISHED);
 		/* if we have both been inconsistent, and the peer has been
 		 * forced to be UpToDate with --force */
-		// DW-778 
 		if ((device->disk_state[NOW] == D_INCONSISTENT || peer_state.disk == D_INCONSISTENT) &&
-			// DW-1359 to avoid start resync when it's already running.
+			// to avoid start resync when it's already running.
 			(peer_state.conn < L_SYNC_SOURCE || peer_state.conn > L_PAUSED_SYNC_T))
 			consider_resync |= test_bit(CONSIDER_RESYNC, &peer_device->flags);
 		/* if we had been plain connected, and the admin requested to
@@ -8694,7 +8604,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 				    (peer_state.conn == L_STARTING_SYNC_S ||
 				     peer_state.conn == L_STARTING_SYNC_T));
 
-		// DW-1093 detour 2-primary SB
+		// detour 2-primary SB
 		if( (peer_state.role == R_PRIMARY) && (device->resource->role[NOW] == R_PRIMARY) ) {
 			bsr_err(31, BSR_LC_STATE, device, "Failed to set primary due to already primary node connected.");
 			put_ldev(__FUNCTION__, device);
@@ -8710,7 +8620,6 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 			if (new_repl_state == L_ESTABLISHED && device->disk_state[NOW] == D_UP_TO_DATE)
 				peer_disk_state = D_UP_TO_DATE;
 		} else {
-			// BSR-1074 
 			consider_resync = false;
 		}
 
@@ -8741,7 +8650,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 			peer_device->negotiation_result = new_repl_state;
 		}
 		
-		// DW-2084 set to 0 in situations where bitmap exchange is not required
+		// set to 0 in situations where bitmap exchange is not required
 		if (new_repl_state == L_ESTABLISHED && atomic_read(&peer_device->wait_for_recv_bitmap)) 
 			atomic_set(&peer_device->wait_for_recv_bitmap, 0);
 
@@ -8771,14 +8680,14 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		goto retry;
 	}
 
-	// BSR-937 init sync won't start because CONSIDER_RESYNC flag removed
+	// init sync won't start because CONSIDER_RESYNC flag removed
 	// fix to not clear CONSIDER_RESYNC flag if the peer is the primary and the new current uuid has not been received
 	if ((peer_state.role == R_PRIMARY) && (new_repl_state == L_ESTABLISHED) 
 		&& ((peer_device->current_uuid & ~UUID_PRIMARY) == UUID_JUST_CREATED)) {
 		bsr_info(57, BSR_LC_STATE, peer_device, "Resync will start when new current UUID is received");
 		set_bit(CONSIDER_RESYNC, &peer_device->flags);
 	} else {
-		// BSR-1074 add a condition that does not clear_bit() because CONSIDER_RESYNC may not be checked depending on the timing.
+		// add a condition that does not clear_bit() because CONSIDER_RESYNC may not be checked depending on the timing.
 		if (consider_resync)
 			clear_bit(CONSIDER_RESYNC, &peer_device->flags);
 	}
@@ -8818,7 +8727,6 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		return -EIO;
 	}
 
-	// DW-1447 
 	peer_device->last_repl_state = peer_state.conn;
 
 	rv = end_state_change_locked(resource, false, __FUNCTION__);
@@ -8828,14 +8736,14 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 	spin_unlock_irq(&resource->req_lock);
 
 #ifdef _WIN
-	// BSR-1066 when primary diskless occurs, set MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY flag
+	// when primary diskless occurs, set MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY flag
 	if ((peer_state.role == R_PRIMARY) && 
 	 	(old_peer_state.pdsk == D_FAILED) && (peer_disk_state == D_DISKLESS)) {
 	 	bsr_md_set_peer_flag(peer_device, MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY);
 	}
 #endif
 
-	// BSR-1019 send uuid if the flag is set when the replication state changes to the bitmap exchange state.
+	// send uuid if the flag is set when the replication state changes to the bitmap exchange state.
 	if (old_repl_state == L_OFF && new_repl_state == L_WF_BITMAP_S) {
 		if (test_and_clear_bit(UUID_DELAY_SEND, &peer_device->flags)) {
 			bsr_info(40, BSR_LC_UUID, peer_device, "sends the updated UUID at initial send before bitmap exchange");
@@ -8843,9 +8751,9 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		}
 	}
 
-	// BSR-1033 progress resync for out of sync set to replication during state setting
+	// progress resync for out of sync set to replication during state setting
 	if (resource->role[NOW] == R_PRIMARY &&
-		// BSR-1257 if there is an OOS due to an I/O error, you must reconnect and proceed with resync.
+		// if there is an OOS due to an I/O error, you must reconnect and proceed with resync.
 		!atomic_read(&device->io_error_count) &&
 		(peer_disk_state == D_OUTDATED || (old_peer_state.pdsk == D_OUTDATED || peer_disk_state == D_UP_TO_DATE)) && new_repl_state == L_ESTABLISHED &&
 		bsr_bm_total_weight(peer_device) && !skip_resync ) {
@@ -8855,10 +8763,9 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 	}
 
 	if (rv < SS_SUCCESS) {
-		// DW-1447
 		peer_device->last_repl_state = old_peer_state.conn;
-		// DW-1529 if old connection state is C_CONNECTING, change cstate to NETWORK_FAILURE instead of DISCONNECTING (DISCONNECTING makes cstate STANDALONE)
-		// DW-1888 if the return value is SS_NEED_CONNECTION, reconnect it.
+		// if old connection state is C_CONNECTING, change cstate to NETWORK_FAILURE instead of DISCONNECTING (DISCONNECTING makes cstate STANDALONE)
+		// if the return value is SS_NEED_CONNECTION, reconnect it.
 		if (connection->cstate[NOW] == C_CONNECTING || rv == SS_NEED_CONNECTION){
 			bsr_info(10, BSR_LC_STATE, peer_device, "connection->cstate[OLD] == C_CONNECTING, change cstate to NETWORK_FAILURE instead of DISCONNECTING");
 			goto fail_network_failure;
@@ -8866,7 +8773,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		goto fail;
 	}
 
-	// BSR-735 creates a new current uuid when it becomes WFBitmapS
+	// creates a new current uuid when it becomes WFBitmapS
 	if ((device->resource->role[NOW] == R_PRIMARY) && (new_repl_state == L_WF_BITMAP_S) && 
 		(peer_device->uuid_flags & UUID_FLAG_DISCARD_MY_DATA) && 
 		test_and_clear_bit(NEW_CUR_UUID, &device->flags)) {
@@ -8876,7 +8783,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		mutex_unlock(&resource->conf_update);
 	}
 
-	// DW-1341 if UNSTABLE_TRIGGER_CP bit is set , send uuids(unstable node triggering for Crashed primary wiered case).
+	// if UNSTABLE_TRIGGER_CP bit is set , send uuids(unstable node triggering for Crashed primary wiered case).
 	if(test_and_clear_bit(UNSTABLE_TRIGGER_CP, &peer_device->flags)) {
 		struct bsr_device *device2 = peer_device->device;
 		struct bsr_peer_device *peer_device2;
@@ -8884,7 +8791,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		bsr_send_uuids(peer_device, 0, 0, NOW);
 		for_each_peer_device_ref(peer_device2, im, device2) {
 			if (peer_device2->connection->cstate[NOW] == C_CONNECTED
-				// BSR-1007 the state must be sent after the UUID has been sent, so the status should not be sent unless the initial information has been sent.
+				// the state must be sent after the UUID has been sent, so the status should not be sent unless the initial information has been sent.
 				&& test_bit(INITIAL_STATE_SENT, &peer_device2->flags)
 				) {
 				bsr_send_current_state(peer_device2);
@@ -8903,16 +8810,15 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 		}
 	}
 
-	// BSR-655 the uuid is sent when the resync of another node is complete to resolve the meaningless oos.
-	// BSR-1000 change the confirmation criteria for resync completion of another node
+	// the uuid is sent when the resync of another node is complete to resolve the meaningless oos.
+	// change the confirmation criteria for resync completion of another node
 	if (old_peer_state.pdsk == D_INCONSISTENT && peer_state.disk == D_UP_TO_DATE) {
-		// BSR-1001
 		check_remaining_out_of_sync(device);
 		bsr_send_uuids(peer_device, 0, 0, NOW);
 	}
 
 #ifdef _WIN
-	// BSR-1066 If peer disk is UpToDated, clear MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY flag
+	// If peer disk is UpToDated, clear MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY flag
 	if (peer_state.disk == D_UP_TO_DATE) {
 		if (bsr_md_test_peer_flag(peer_device, MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY)) {
 			bsr_md_clear_peer_flag(peer_device, MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY);
@@ -8920,7 +8826,7 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 	}
 #endif
 
-	// BSR-1177 move to w_after_state_change()
+	// move to w_after_state_change()
 	// clear_bit(DISCARD_MY_DATA, &peer_device->flags);
 
 	if (try_to_get_resync)
@@ -8930,7 +8836,6 @@ static int receive_state(struct bsr_connection *connection, struct packet_info *
 
 	return 0;
 
-// DW-1529
 fail_network_failure: 
 	change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD);
 	return -EIO;
@@ -9171,12 +9076,10 @@ static enum bsr_disk_state read_disk_state(struct bsr_device *device)
 }
 
 
-// DW-1981
 static int receive_bitmap_finished(struct bsr_connection *connection, struct bsr_peer_device *peer_device, bool *unlocked)
 {
 	struct bsr_device *device = peer_device->device;
 
-	// BSR-632
 	*unlocked = false;
 
 	if (!device)
@@ -9186,9 +9089,7 @@ static int receive_bitmap_finished(struct bsr_connection *connection, struct bsr
 	INFO_bm_xfer_stats(peer_device, "receive", &peer_device->bm_ctx);
 
 	if (peer_device->repl_state[NOW] == L_WF_BITMAP_T ||
-		// DW-1979
 		peer_device->repl_state[NOW] == L_BEHIND) {
-		// DW-1979
 		atomic_set(&peer_device->wait_for_bm_exchange_compl, 1);
 		bsr_queue_bitmap_io(device, &bsr_send_bitmap, &bsr_send_bitmap_target_complete,
 			"send_bitmap (WFBitMapT)",
@@ -9196,37 +9097,33 @@ static int receive_bitmap_finished(struct bsr_connection *connection, struct bsr
 			peer_device);		
 	}
 	else if (peer_device->repl_state[NOW] != L_WF_BITMAP_S &&
-		// DW-1979
 		peer_device->repl_state[NOW] != L_AHEAD) {
 		/* admin may have requested C_DISCONNECTING,
 		 * other threads may have noticed network errors */
 		bsr_info(51, BSR_LC_BITMAP, peer_device, "Unexpected replication state (%s) in receive bitmap",
 			bsr_repl_str(peer_device->repl_state[NOW]));
-		// DW-1613 Reconnect the UUID because it might not be received properly due to a synchronization issue.
+		// Reconnect the UUID because it might not be received properly due to a synchronization issue.
 		change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD);
-		// DW-2014 error return for reconnect
+		// error return for reconnect
 		return -EAGAIN;
 	}
 
 	if (peer_device->repl_state[NOW] == L_WF_BITMAP_S ||
-		// DW-1979
 		peer_device->repl_state[NOW] == L_AHEAD) {
 #ifdef SPLIT_REQUEST_RESYNC
 		if (connection->agreed_pro_version >= 113) {
-			// DW-2124 resync process after sending bitmap exchange state
+			// resync process after sending bitmap exchange state
 			bsr_info(52, BSR_LC_BITMAP, peer_device, "Send that bitmap exchange has been completed");
 			bsr_send_bitmap_exchange_state(peer_device, P_BM_EXCHANGE_STATE, B_COMPLETE);
 		}
 #endif
-		// BSR-616 fix potential deadlock between invalidate-remote and bsr_khelper
+		// fix potential deadlock between invalidate-remote and bsr_khelper
 		bsr_bm_slot_unlock(peer_device);
-		// BSR-632
 		*unlocked = true;
 
 		bsr_start_resync(peer_device, L_SYNC_SOURCE);
 	}
 	
-	// DW-1979
 	atomic_set(&peer_device->wait_for_recv_bitmap, 0);
 
 	return 0;
@@ -9316,7 +9213,7 @@ static int receive_bitmap(struct bsr_connection *connection, struct packet_info 
 		err = 0;
 
 out:
-	// BSR-632 check if receive_bitmap_finished() unlocks the lock.
+	// check if receive_bitmap_finished() unlocks the lock.
 	if (unlocked == false)
 		bsr_bm_slot_unlock(peer_device);
 
@@ -9365,10 +9262,9 @@ static int receive_out_of_sync(struct bsr_connection *connection, struct packet_
 	
 	sector = be64_to_cpu(p->sector);
 
-	// BSR-842
 #ifdef SPLIT_REQUEST_RESYNC
 	if (peer_device && peer_device->connection->agreed_pro_version >= 115) {
-		// BSR-873 fix stuck in SyncSource/Established state
+		// fix stuck in SyncSource/Established state
 		// ID_OUT_OF_SYNC_FINISHED may be received even in established state
 		if ((peer_device->repl_state[NOW] == L_BEHIND || 
 				(peer_device->repl_state[NOW] == L_ESTABLISHED && atomic_read(&peer_device->wait_for_out_of_sync)))
@@ -9388,13 +9284,12 @@ static int receive_out_of_sync(struct bsr_connection *connection, struct packet_
 	case L_BEHIND:
 		break;
 	case L_SYNC_TARGET: 
-		// DW-2042 resume resync using rs_failed
-		// DW-1354 I am a sync target and find offset points the end, does mean no more requeueing resync timer.
+		// resume resync using rs_failed
+		// I am a sync target and find offset points the end, does mean no more requeueing resync timer.
 		bResetTimer = (device->bm_resync_fo == bsr_bm_bits(device));
 
 		bit = (ULONG_PTR)BM_SECT_TO_BIT(sector);
 		if (bit < device->bm_resync_fo) {
-		// DW-2042
 #ifdef SPLIT_REQUEST_RESYNC
 			if (peer_device->connection->agreed_pro_version >= 113) {
 				int err;
@@ -9405,11 +9300,10 @@ static int receive_out_of_sync(struct bsr_connection *connection, struct packet_
 					return err;
 			}
 #endif
-			// DW-2042 resume resync using rs_failed
+			// resume resync using rs_failed
 			device->bm_resync_fo = bit;
 		}
 #ifdef SPLIT_REQUEST_RESYNC
-		// DW-2065
 		if (peer_device->connection->agreed_pro_version >= 113) {
 			if (bit < (ULONGLONG)atomic_read64(&peer_device->s_resync_bb))
 				atomic_set64(&peer_device->s_resync_bb, bit);
@@ -9424,12 +9318,12 @@ static int receive_out_of_sync(struct bsr_connection *connection, struct packet_
 		}
 	}
 
-	// DW-2076  out of sync is set after adding resync pending list.
+	// out of sync is set after adding resync pending list.
 	bsr_set_out_of_sync(peer_device, sector, be32_to_cpu(p->blksize));
 
 	mutex_unlock(&device->bm_resync_and_resync_timer_fo_mutex);
 
-	// MODIFIED_BY_MANTECH DW-1354: new out-of-sync has been set and resync timer has been expired, 
+	// MODIFIED_BY_MANTECH: new out-of-sync has been set and resync timer has been expired,
 	if (bResetTimer) {
 		bsr_info(57, BSR_LC_BITMAP, peer_device, "Received out-of-sync has been set after resync timer has been expired, restart timer to send rs request for rest");
 		mod_timer(&peer_device->resync_timer, jiffies + SLEEP_TIME);
@@ -9497,7 +9391,7 @@ static int receive_peer_dagtag(struct bsr_connection *connection, struct packet_
 	}
 
 	idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
-		// BSR-1393 The corresponding logic is the processing for 1:2 connections and further modifications are required for subsequent 1:3 connections.
+		// The corresponding logic is the processing for 1:2 connections and further modifications are required for subsequent 1:3 connections.
 		if (peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY)
 			is_peer_target_only = true;
 		if (peer_device->repl_state[NOW] > L_ESTABLISHED)
@@ -9513,7 +9407,7 @@ static int receive_peer_dagtag(struct bsr_connection *connection, struct packet_
 
 	dagtag_offset = (s64)lost_peer->last_dagtag_sector - (s64)be64_to_cpu(p->dagtag);
 	if (dagtag_offset > 0) {
-		// BSR-1393 It should be the sync source, but does not start resync because target-only is set
+		// It should be the sync source, but does not start resync because target-only is set
 		if (resource->node_opts.target_only) {
 			bsr_info(241, BSR_LC_RESYNC_OV, connection, "It is set as the syncsource node during reconciliation resync, but does not proceed because target-only is set.last_dgtag(%lld)", (s64)lost_peer->last_dagtag_sector);
 			goto out;
@@ -9521,7 +9415,7 @@ static int receive_peer_dagtag(struct bsr_connection *connection, struct packet_
 		new_repl_state = L_WF_BITMAP_S;
 	}
 	else if (dagtag_offset < 0) {
-		// BSR-1393 The sync target must be set, but target-only is set on the peer node, so set the disk state to outdate without starting resync.
+		// The sync target must be set, but target-only is set on the peer node, so set the disk state to outdate without starting resync.
 		if (is_peer_target_only) {
 			unsigned long irq_flags;
 			bsr_info(242, BSR_LC_RESYNC_OV, connection, "Set the disk state to 'outdate' during reconciliation resync without proceeding because target-only is set on peer node.last_dgtag(%lld)", (s64)lost_peer->last_dagtag_sector);
@@ -9538,7 +9432,6 @@ static int receive_peer_dagtag(struct bsr_connection *connection, struct packet_
 	if (new_repl_state != L_ESTABLISHED) {
 		unsigned long irq_flags;
 
-		// DW-891
 		/* If cannot change the state of peer node to L_WF_BITMAP_S, do not change the local node's repl_state to L_WF_BITMAP_T. */
 		idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr)
 			if ((new_repl_state == L_WF_BITMAP_T) && (peer_device->disk_state[NOW] <= D_INCONSISTENT))
@@ -9557,7 +9450,7 @@ static int receive_peer_dagtag(struct bsr_connection *connection, struct packet_
 			__change_repl_state_and_auto_cstate(peer_device, new_repl_state, __FUNCTION__);
 			set_bit(RECONCILIATION_RESYNC, &peer_device->flags);
 		}
-		// DW-1632 If the RECONCILIATION_RESYNC flag is set, it will not be updated with the new UUID after resynchronization.
+		// If the RECONCILIATION_RESYNC flag is set, it will not be updated with the new UUID after resynchronization.
 		// If the change to WFBitMapS fails, disable the RECONCILIATION_RESYNC flag.
 		rv = end_state_change(resource, &irq_flags, __FUNCTION__);
 		idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
@@ -9579,10 +9472,10 @@ static int receive_peer_dagtag(struct bsr_connection *connection, struct packet_
 
 
 		idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {	
-			// DW-1340 no clearing bitmap when disk is inconsistent.
-			// DW-1365 fixup secondary's diskless case for crashed primary.
-			// DW-1644 if the peer's disk_state is inconsistent, no clearing bitmap.
-			// DW-2031 add put_ldev() due to ldev leak occurrence
+			// no clearing bitmap when disk is inconsistent.
+			// fixup secondary's diskless case for crashed primary.
+			// if the peer's disk_state is inconsistent, no clearing bitmap.
+			// add put_ldev() due to ldev leak occurrence
 			if(peer_device->disk_state[NOW] > D_INCONSISTENT && get_ldev_if_state(peer_device->device, D_OUTDATED)) {
 				bsr_bm_clear_many_bits(peer_device->device, peer_device->bitmap_index, 0, BSR_END_OF_BITMAP);
 				put_ldev(__FUNCTION__, peer_device->device);
@@ -9616,7 +9509,7 @@ static int receive_current_uuid(struct bsr_connection *connection, struct packet
 
 	current_uuid = be64_to_cpu(p->uuid);
 	weak_nodes = be64_to_cpu(p->weak_nodes);
-	// DW-977 Newly created uuid hasn't been updated for peer device, do it as soon as peer sends its uuid which means it was adopted for peer's current uuid.
+	// Newly created uuid hasn't been updated for peer device, do it as soon as peer sends its uuid which means it was adopted for peer's current uuid.
 	peer_device->current_uuid = current_uuid;
 
 	bsr_info(27, BSR_LC_UUID, peer_device, "received new current UUID: %016llX "
@@ -9625,19 +9518,19 @@ static int receive_current_uuid(struct bsr_connection *connection, struct packet
 	if (connection->peer_role[NOW] == R_UNKNOWN)
 		return 0;
 
-	// DW-1975 If the current uuid is updated, the remaining bitmap uuid is also removed.
+	// If the current uuid is updated, the remaining bitmap uuid is also removed.
 	if (current_uuid == bsr_current_uuid(device)) {
-		// BSR-1377 added the following conditions to avoid unnecessary bitmap uuid removal
+		// added the following conditions to avoid unnecessary bitmap uuid removal
 		if (peer_device->disk_state[NOW] > D_NEGOTIATING &&
 			peer_device->disk_state[NOW] != D_UNKNOWN) {
 			struct bsr_device *device = peer_device->device;
-			// DW-2009 initialize the bitmap uuid only in specific condition
+			// initialize the bitmap uuid only in specific condition
 			if (bsr_current_uuid(device) != 0 && device->ldev) {
 				struct bsr_peer_md *peer_md = &device->ldev->md.peers[peer_device->node_id];
 				if (peer_md->bitmap_uuid != 0) {
 					bsr_info(13, BSR_LC_UUID, peer_device, "Clear bitmap_uuid (cur_uuid:%016llX bm_uuid:%016llX)", current_uuid, peer_md->bitmap_uuid);
 					bsr_uuid_set_bitmap(peer_device, 0);
-					// BSR-785 notify uuid when bitmap_uuid is removed
+					// notify uuid when bitmap_uuid is removed
 					bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_UUID);
 				}
 			}
@@ -9646,7 +9539,6 @@ static int receive_current_uuid(struct bsr_connection *connection, struct packet
 		return 0;
 	}
 
-	// DW-977
 	// peer_device->current_uuid = current_uuid;
 
 	if (get_ldev_if_state(device, D_UP_TO_DATE)) {
@@ -9785,7 +9677,6 @@ static struct data_cmd bsr_cmd_handler[] = {
 	[P_ZEROES]	    = { 0, sizeof(struct p_trim), receive_Data },
 	[P_RS_DEALLOCATED]  = { 0, sizeof(struct p_block_desc), receive_rs_deallocated },
 	[P_WSAME]	    = { 1, sizeof(struct p_wsame), receive_Data },
-	// DW-2124
 	[P_BM_EXCHANGE_STATE] = { 0, sizeof(struct p_bm_exchange_state), receive_bm_exchange_state },
 };
 
@@ -9871,10 +9762,9 @@ static void cleanup_resync_leftovers(struct bsr_peer_device *peer_device)
 	atomic_set(&peer_device->rs_pending_cnt, 0);
 	wake_up(&peer_device->device->misc_wait);
 
-	// BSR-838
 	del_timer_sync(&peer_device->sended_timer);
 
-	// DW-1663 When the "DPC function" is running, "del_timer_sync()" does not wait but cancels only the timer in the queue and releases the resource, resulting in "BSOD".
+	// When the "DPC function" is running, "del_timer_sync()" does not wait but cancels only the timer in the queue and releases the resource, resulting in "BSOD".
 	// Add the mutex so that "del_timer_sync()" can be called after terminating "DPC function".
 	mutex_lock(&peer_device->device->bm_resync_and_resync_timer_fo_mutex);
 	del_timer_sync(&peer_device->resync_timer);
@@ -9885,12 +9775,10 @@ static void cleanup_resync_leftovers(struct bsr_peer_device *peer_device)
 #else // _LIN
 	resync_timer_fn(BSR_TIMER_CALL_ARG(peer_device, resync_timer));
 #endif 
-	// BSR-969
 	mutex_lock(&peer_device->device->bm_resync_and_resync_timer_fo_mutex);
 	del_timer_sync(&peer_device->start_resync_timer);
 	mutex_unlock(&peer_device->device->bm_resync_and_resync_timer_fo_mutex);
 
-	// DW-1886
 	if (peer_device->rs_send_req != peer_device->rs_recv_res ||
 		peer_device->rs_recv_res != (ULONG_PTR)atomic_read64(&peer_device->rs_written)) {
 		bsr_info(102, BSR_LC_RESYNC_OV, peer_device, "Incomplete resync exit, rs_send_req(%llu), rs_recv_res(%llu), rs_written(%lld)",
@@ -9905,9 +9793,9 @@ static void drain_resync_activity(struct bsr_connection *connection)
 	struct bsr_peer_device *peer_device;
 	int vnr;
 
-	// BSR-930 linux does not use inactive_ee, so you must wait for sync_ee to complete.
+	// linux does not use inactive_ee, so you must wait for sync_ee to complete.
 #ifdef _WIN
-	// DW-2035 if DISCONN_NO_WAIT_RESYNC is set, don't wait for sync_ee.
+	// if DISCONN_NO_WAIT_RESYNC is set, don't wait for sync_ee.
 	if (!test_bit(DISCONN_NO_WAIT_RESYNC, &connection->flags)) 
 #endif
 		/* verify or resync related peer requests are read_ee or sync_ee,
@@ -9952,6 +9840,59 @@ static void peer_device_disconnected(struct bsr_peer_device *peer_device)
 	}
 }
 
+/* Account for a write whose peer ACK can no longer arrive. Record the
+ * uncertain peer bitmaps before returning its AL reference. */
+static void account_unacked_peer_write(struct bsr_peer_request *peer_req)
+{
+	struct bsr_peer_device *peer_device = peer_req->peer_device;
+	struct bsr_device *device = peer_device->device;
+	int bitmap_index = peer_device->bitmap_index;
+	ULONG_PTR mask = ~(bitmap_index != -1 ? 1UL << bitmap_index : 0UL);
+
+	if (!get_ldev(device))
+		return;
+	bsr_set_sync(__FUNCTION__, device, peer_req->i.sector, peer_req->i.size,
+			mask, mask);
+#ifdef _LIN
+	if (peer_req->flags & EE_IN_ACTLOG) {
+		peer_req->flags &= ~EE_IN_ACTLOG;
+		bsr_al_complete_io(__FUNCTION__, device, &peer_req->i);
+	}
+#else
+	bsr_al_complete_io(__FUNCTION__, device, &peer_req->i);
+#endif
+	put_ldev(__FUNCTION__, device);
+}
+
+#ifdef _LIN
+/* Caller holds req_lock and has not published the write to done_ee yet. */
+void bsr_peer_write_local_done(struct bsr_peer_request *peer_req)
+{
+	peer_req->local_write_done = true;
+	if (peer_req->release_al_on_completion)
+		account_unacked_peer_write(peer_req);
+}
+
+/* The ACK receiver has stopped. An active write may need an AL extent held
+ * by a completed write on this connection. Keep receive-order ownership for
+ * the final disconnect cleanup, and let not-yet-submitted writes finish. */
+static void drain_peer_write_activity_log(struct bsr_connection *connection)
+{
+	struct bsr_peer_request *peer_req;
+
+	spin_lock_irq(&connection->resource->req_lock);
+	if (!list_empty(&connection->active_ee)) {
+		list_for_each_entry_ex(struct bsr_peer_request, peer_req, &connection->peer_requests, recv_order) {
+			if (peer_req->local_write_done)
+				account_unacked_peer_write(peer_req);
+			else
+				peer_req->release_al_on_completion = true;
+		}
+	}
+	spin_unlock_irq(&connection->resource->req_lock);
+}
+#endif
+
 void conn_disconnect(struct bsr_connection *connection)
 {
 	struct bsr_resource *resource = connection->resource;
@@ -9960,7 +9901,6 @@ void conn_disconnect(struct bsr_connection *connection)
 	unsigned long irq_flags = 0;
 	int vnr, i;
 	char *group_name = NULL;
-	// BSR-930
 #ifdef _WIN
 	struct bsr_peer_request *peer_req;	
 #endif
@@ -9981,7 +9921,7 @@ void conn_disconnect(struct bsr_connection *connection)
 	change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD);
 
 #ifdef _WIN
-	// DW-1398 closing listening socket busts accepted socket, put those sockets here instead.
+	// closing listening socket busts accepted socket, put those sockets here instead.
 	dtt_put_listeners(&connection->transport);
 #endif
 
@@ -9997,7 +9937,7 @@ void conn_disconnect(struct bsr_connection *connection)
 	bsr_transport_shutdown(connection, CLOSE_CONNECTION);
 	bsr_drop_unsent(connection);
 
-	// BSR-1410 abort another node's incomplete twopc
+	// abort another node's incomplete twopc
 	if (resource->twopc_reply.initiator_node_id == (int)connection->peer_node_id) {
 		del_timer(&resource->queued_twopc_timer);
 		resource->twopc_work.cb = abort_nested_twopc_work;
@@ -10007,30 +9947,28 @@ void conn_disconnect(struct bsr_connection *connection)
 	/* Wait for current activity to cease.  This includes waiting for
 	* peer_request queued to the submitter workqueue. */
 #ifdef _WIN
-	// DW-1954 wait CONN_WAIT_TIMEOUT (default 3 seconds) and keep waiting if ee is not empty and ee is the same as before.
+	// wait CONN_WAIT_TIMEOUT (default 3 seconds) and keep waiting if ee is not empty and ee is the same as before.
 	conn_wait_ee_empty_and_update_timeout(connection, &connection->active_ee);
 #else
-	// BSR-930 linux does not use inactive_ee, so you must wait for active_ee to complete.
+	drain_peer_write_activity_log(connection);
+	// linux does not use inactive_ee, so you must wait for active_ee to complete.
 	conn_wait_ee_empty(connection, &connection->active_ee);
 #endif
-	// DW-1874 call after active_ee wait
+	// call after active_ee wait
 	drain_resync_activity(connection);
 
-	// BSR-930
 #ifdef _WIN
-	// DW-1696 Add the incomplete active_ee, sync_ee
+	// Add the incomplete active_ee, sync_ee
 	spin_lock_irq(&resource->req_lock);
-	// DW-1732 Initialization active_ee(bitmap, al) 
+	// Initialization active_ee(bitmap, al)
 
-	// BSR-438
 	spin_lock_irqsave(&g_inactive_lock, irq_flags);
-	// DW-1920
 	if (!list_empty(&connection->active_ee)) {
 		list_for_each_entry_ex(struct bsr_peer_request, peer_req, &connection->active_ee, w.list) {
 			struct bsr_peer_device *peer_device = peer_req->peer_device;
 			struct bsr_device *device = peer_device->device;
 
-			// DW-1812 set inactive_ee to out of sync.
+			// set inactive_ee to out of sync.
 			bsr_set_out_of_sync(peer_device, peer_req->i.sector, peer_req->i.size);
 			list_del(&peer_req->recv_order);
 			bsr_info(11, BSR_LC_PEER_REQUEST, device, "Add incomplete active peer request, request(%p), sector(%llu), size(%u)",
@@ -10039,7 +9977,6 @@ void conn_disconnect(struct bsr_connection *connection)
 		list_splice_init(&connection->active_ee, &connection->inactive_ee);
 	}
 
-	// DW-1920 
 	if (!list_empty(&connection->sync_ee)) {
 		list_for_each_entry_ex(struct bsr_peer_request, peer_req, &connection->sync_ee, w.list) {
 			struct bsr_device *device = peer_req->peer_device->device; 
@@ -10055,11 +9992,10 @@ void conn_disconnect(struct bsr_connection *connection)
 			bsr_info(13, BSR_LC_PEER_REQUEST, device, "Add incomplete reead peer request, request(%p), sector(%llu), size(%u)",
 				peer_req, (unsigned long long)peer_req->i.sector, peer_req->i.size); 
 		}
-		// DW-1735 If the list is not empty because it has been moved to inactive_ee, it as a bug
+		// If the list is not empty because it has been moved to inactive_ee, it as a bug
 		list_splice_init(&connection->read_ee, &connection->inactive_ee);
 	}
 
-	// BSR-438
 	atomic_set(&connection->inacitve_ee_cnt, 0);
 	list_for_each_entry_ex(struct bsr_peer_request, peer_req, &connection->inactive_ee, w.list) {
 		set_bit(__EE_WAS_INACTIVE_REQ, &peer_req->flags);
@@ -10090,43 +10026,36 @@ void conn_disconnect(struct bsr_connection *connection)
 		kref_get(&device->kref);
 		rcu_read_unlock();
 
-		// DW-2026 Initialize resync_again
+		// Initialize resync_again
 		peer_device->resync_again = false;
 		clear_bit(B_RS_H_DONE, &peer_device->flags);
 		clear_bit(NO_RESYNC_HANDLER, &peer_device->flags);
 
-		// BSR-1170
 		wake_up(&peer_device->local_writing_wait);
 
-		// BSR-1039
 		atomic_set(&peer_device->resync_seq, 0);
 
-		// DW-1979
 		atomic_set(&peer_device->wait_for_recv_bitmap, 1);
 		atomic_set(&peer_device->wait_for_bm_exchange_compl, 0);
 
 		atomic_set(&peer_device->wait_for_out_of_sync, 0);
 
-		// BSR-1067
 		peer_device->repl_state_on_bitmap_queuing = L_OFF;
 
-		// DW-1965 initialize values that need to be answered or set after completion of I/O.
+		// initialize values that need to be answered or set after completion of I/O.
 		atomic_set(&peer_device->unacked_cnt, 0);
 		atomic_set(&peer_device->rs_pending_cnt, 0);
 		atomic_set(&peer_device->rs_sect_in, 0);
 
-		// BSR-1100 clear INITIAL_STATE_SENT flag to resolve C_UNCONNECTED status setting error
+		// clear INITIAL_STATE_SENT flag to resolve C_UNCONNECTED status setting error
 		clear_bit(INITIAL_STATE_SENT, &peer_device->flags);
 
 		peer_device_disconnected(peer_device);
 
-		// BSR-118
 		if (NULL != peer_device->fast_ov_bitmap) {
-			// BSR-835
 			kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 		}
 
-		// BSR-997
 		spin_lock_irq(&peer_device->ov_lock);
 		if (!list_empty(&peer_device->ov_skip_sectors_list)) {
 			struct bsr_scope_sector *skipped, *skipped_tmp;
@@ -10171,7 +10100,7 @@ void conn_disconnect(struct bsr_connection *connection)
 		struct bsr_epoch *epoch;
 		bsr_err(14, BSR_LC_REPLICATION, connection, "ASSERTION FAILED, Replication epoch list is not empty.");
 
-		// DW-1812 if the epoch list is not empty, remove it.
+		// if the epoch list is not empty, remove it.
 		list_for_each_entry_ex(struct bsr_epoch, epoch, &connection->current_epoch->list, list) {
 			bsr_info(15, BSR_LC_REPLICATION, connection, "ASSERTION FAILED, remove epoch barrier_nr : %u, epochs:%u", epoch->barrier_nr, connection->epochs);
 			list_del(&epoch->list);
@@ -10182,24 +10111,22 @@ void conn_disconnect(struct bsr_connection *connection)
 		}
 	}
 
-	// BSR-879 removed unsent packet information
+	// removed unsent packet information
 	destroy_packet_list(connection);
 
 	/* ok, no more ee's on the fly, it is safe to reset the epoch_size */
 	atomic_set(&connection->current_epoch->epoch_size, 0);
 
-	// DW-1812 initialize current_epoch.
+	// initialize current_epoch.
 	connection->current_epoch->barrier_nr = 0;
 	connection->current_epoch->flags = 0;
 	atomic_set(&connection->current_epoch->active, 0);
 
 	connection->send.seen_any_write_yet = false;
 
-	// DW-2121
 	clear_bit(BARRIER_ACK_PENDING, &connection->flags);
 	wake_up(&resource->barrier_wait);
 
-	// DW-2035
 	clear_bit(DISCONN_NO_WAIT_RESYNC, &connection->flags); 
 
 	bsr_info(9, BSR_LC_CONNECTION, connection, "Connection closed");
@@ -10216,7 +10143,6 @@ void conn_disconnect(struct bsr_connection *connection)
 	}
 	end_state_change(resource, &irq_flags, __FUNCTION__);
 
-	// BSR-1522
 	if(group_name && group_name[0] != '\0') {
 		rcu_read_lock();
 		memcpy(rcu_dereference(connection->transport.net_conf)->peer_node_name, group_name, strlen(group_name) + 1);
@@ -10320,7 +10246,6 @@ static int bsr_recv_features(struct bsr_connection *connection, struct p_connect
 	return 0;
 }
 
-// BSR-1522
 static int bsr_send_node_features(struct bsr_connection *connection, bsr_stream stream)
 {
 	struct p_node_features *p;
@@ -10442,7 +10367,6 @@ int bsr_do_features(struct bsr_connection *connection)
 		}
 	}
 
-	// BSR-1471 
 	if (connection->agreed_pro_version >= 117) {
 		err = bsr_send_features(connection, CONTROL_STREAM);
 		if (err){
@@ -10462,7 +10386,6 @@ int bsr_do_features(struct bsr_connection *connection)
 		}
 	}
 
-	// BSR-1522
 	if(connection->agreed_pro_version >= 118) {
 		struct p_node_features *pp;
 		struct net_conf *old, *new;
@@ -10477,7 +10400,6 @@ int bsr_do_features(struct bsr_connection *connection)
 			return -1; 
 		}
 
-		// BSR-1558
 		rcu_read_lock();
 		if(strcmp(pp->name, rcu_dereference(connection->transport.net_conf)->peer_node_name)) {
 			old = rcu_dereference(connection->transport.net_conf);
@@ -10751,7 +10673,7 @@ static void req_destroy_after_send_peer_ack(struct kref *kref)
 	struct bsr_peer_device *peer_device;
 
 	list_del(&req->tl_requests);
-	//BSR-1195 set req_last_barrier_acked to null when removing tl_requests
+	//set req_last_barrier_acked to null when removing tl_requests
 	for_each_peer_device(peer_device, device) {	
 		if (peer_device->connection->req_last_barrier_acked == req)
 			peer_device->connection->req_last_barrier_acked = NULL;
@@ -10762,7 +10684,7 @@ static void req_destroy_after_send_peer_ack(struct kref *kref)
 		req->req_databuf = NULL;
 	}
 
-	// DW-1925 improvement req-buf-size
+	// improvement req-buf-size
 	atomic_dec(&req->device->resource->req_write_cnt);
 	mempool_free(req, bsr_request_mempool);
 }
@@ -10930,7 +10852,7 @@ void twopc_connection_down(struct bsr_connection *connection)
 	assert_spin_locked(&resource->req_lock);
 #endif
 	if (resource->twopc_reply.initiator_node_id != -1) {
-		// BSR-894 if the connection is terminated due to an error during disconnecting twopc prepare, change the disk state to the outdated state.
+		// if the connection is terminated due to an error during disconnecting twopc prepare, change the disk state to the outdated state.
 #ifdef _WIN 
 		if (test_and_clear_bit(PRIMARY_DISCONNECT_EXPECTED, &connection->flags))
 			__outdate_myself(resource);
@@ -10948,7 +10870,7 @@ void twopc_connection_down(struct bsr_connection *connection)
 				bsr_queue_work(&resource->work, &resource->twopc_work);
 			}
 		} 
-		// BSR-1369 if disconnect on another node is not completed, it will be treated as an interruption rather than a timeout.
+		// if disconnect on another node is not completed, it will be treated as an interruption rather than a timeout.
 		else if (resource->twopc_reply.is_disconnect &&
 			resource->twopc_reply.initiator_node_id != (int)resource->res_opts.node_id) {
 			del_timer(&resource->queued_twopc_timer);
@@ -10996,7 +10918,7 @@ static int got_IsInSync(struct bsr_connection *connection, struct packet_info *p
 		bsr_rs_complete_io(peer_device, sector, __FUNCTION__);
 		/* rs_same_csums is supposed to count in units of BM_BLOCK_SIZE */
 		peer_device->rs_same_csum += (blksize >> BM_BLOCK_SHIFT);
-		// BSR-448 applied to release io-error value.
+		// applied to release io-error value.
 		check_and_clear_io_error_in_secondary(peer_device);
 		put_ldev(__FUNCTION__, device);
 	}
@@ -11040,33 +10962,29 @@ validate_req_change_req_state(struct bsr_peer_device *peer_device, u64 id, secto
 extern atomic_t g_hold_state_type;
 extern atomic_t g_hold_state;
 
-// BSR-381 
 static void try_change_ahead_to_sync_source(struct bsr_connection *connection)
 {
 	int vnr;
 	struct bsr_peer_device *peer_device;
 
-	// BSR-1039
 	if (atomic_read(&g_hold_state_type) == HOLD_STATE_TYPE_REPL &&
 		atomic_read(&g_hold_state) == L_AHEAD) {
 		return;
 	}
 
 	rcu_read_lock();
-	// BSR-381 check AHEAD_TO_SYNC_SOURCE in connection unit.
+	// check AHEAD_TO_SYNC_SOURCE in connection unit.
 	idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
 		if (peer_device->repl_state[NOW] == L_AHEAD &&
-			// DW-1817 When exiting AHEAD mode, check only the replicated data.
+			// When exiting AHEAD mode, check only the replicated data.
 			//There is no need to wait until the buffer is completely emptied, so it is not necessary to check the synchronization data. 
 			//And most of the time, replication data will occupy most of it by BSR's sync rate controller.
 
-			// BSR-381
 			(atomic_read64(&connection->rs_in_flight) + atomic_read64(&connection->ap_in_flight)) == 0 &&
 			!test_and_set_bit(AHEAD_TO_SYNC_SOURCE, &peer_device->flags)) {
-			// BSR-988
 			wake_up(&connection->resource->resync_reply_wait);
 			peer_device->start_resync_side = L_SYNC_SOURCE;
-			// BSR-634 changed to mod_timer() due to potential kernel panic caused by duplicate calls to add_timer().
+			// changed to mod_timer() due to potential kernel panic caused by duplicate calls to add_timer().
 			mod_timer(&peer_device->start_resync_timer, jiffies + HZ);
 		}
 	}
@@ -11093,16 +11011,15 @@ static int got_BlockAck(struct bsr_connection *connection, struct packet_info *p
 	device = peer_device->device;
 
 #ifdef SPLIT_REQUEST_RESYNC
-	// DW-1601 ID_SYNCER_SPLIT_DONE == ID_SYNCER
+	// ID_SYNCER_SPLIT_DONE == ID_SYNCER
 	if (connection->agreed_pro_version >= 113) {
 		if (p->block_id != ID_SYNCER_SPLIT)
 			update_peer_seq(peer_device, be32_to_cpu(p->seq_num));
 
 		if (p->block_id == ID_SYNCER_SPLIT || p->block_id == ID_SYNCER_SPLIT_DONE) {
 			if (device->resource->role[NOW] == R_PRIMARY || is_sync_source(peer_device)) {
-				// BSR-848
 				if ((peer_device->repl_state[NOW] == L_AHEAD) ||
-					// BSR-1039 add the following conditions because you can remove AL OOS upon completion of delayed resync.
+					// add the following conditions because you can remove AL OOS upon completion of delayed resync.
 					(peer_device->connection->agreed_pro_version >= 116 &&
 					p116->resync_seq && p116->resync_seq != atomic_read(&peer_device->resync_seq))) {
 					struct bsr_interval i;
@@ -11115,7 +11032,6 @@ static int got_BlockAck(struct bsr_connection *connection, struct packet_info *p
 				}
 			}
 
-			// DW-1601 add DW-1859
 			if (device->resource->role[NOW] == R_PRIMARY)
 				check_and_clear_io_error_in_primary(device);
 			else
@@ -11124,11 +11040,9 @@ static int got_BlockAck(struct bsr_connection *connection, struct packet_info *p
 			if (p->block_id == ID_SYNCER_SPLIT_DONE)
 				dec_rs_pending(peer_device);
 
-			// DW-1601 add DW-1817 	
-			// BSR-839
 			sub_rs_in_flight(blksize, connection, p->block_id == ID_SYNCER_SPLIT_DONE);
 
-			// BSR-381 check the resync data in the ahead state.
+			// check the resync data in the ahead state.
 			try_change_ahead_to_sync_source(connection);
 
 			return 0;
@@ -11142,19 +11056,16 @@ static int got_BlockAck(struct bsr_connection *connection, struct packet_info *p
 		if (p->block_id == ID_SYNCER) {
 			bsr_set_in_sync(peer_device, sector, blksize);
 
-			// DW-1859
 			if(device->resource->role[NOW] == R_PRIMARY)
 				check_and_clear_io_error_in_primary(device);
 			else
 				check_and_clear_io_error_in_secondary(peer_device);
 
 			dec_rs_pending(peer_device);
-			// DW-1817 
 			//At this point, it means that the synchronization data has been removed from the send buffer because the synchronization transfer is complete.
-			// BSR-839
 			sub_rs_in_flight(blksize, connection, true);
 
-			// BSR-381 check the resync data in the ahead state.
+			// check the resync data in the ahead state.
 			try_change_ahead_to_sync_source(connection);
 
 			return 0;
@@ -11201,7 +11112,6 @@ static int got_NegAck(struct bsr_connection *connection, struct packet_info *pi)
 		return -EIO;
 	device = peer_device->device;
 
-	// DW-1601 
 #ifdef SPLIT_REQUEST_RESYNC
 	if (connection->agreed_pro_version >= 113) {
 		if (p->block_id != ID_SYNCER_SPLIT)
@@ -11216,11 +11126,9 @@ static int got_NegAck(struct bsr_connection *connection, struct packet_info *pi)
 			if (p->block_id == ID_SYNCER_SPLIT_DONE)
 				dec_rs_pending(peer_device);
 
-			// DW-1601 add DW-1817
-			// BSR-839
 			sub_rs_in_flight(size, connection, p->block_id == ID_SYNCER_SPLIT_DONE);
 
-			// BSR-381 check the resync data in the ahead state.
+			// check the resync data in the ahead state.
 			try_change_ahead_to_sync_source(connection);
 
 			return 0;
@@ -11239,12 +11147,10 @@ static int got_NegAck(struct bsr_connection *connection, struct packet_info *pi)
 			dec_rs_pending(peer_device);
 			bsr_rs_failed_io(peer_device, sector, size);
 
-			// DW-1817
 			//This means that the resync data is definitely free from send-buffer.
-			// BSR-839
 			sub_rs_in_flight(size, connection, true);
 
-			// BSR-381 check the resync data in the ahead state.
+			// check the resync data in the ahead state.
 			try_change_ahead_to_sync_source(connection);
 
 			return 0;
@@ -11315,7 +11221,6 @@ static int got_NegRSDReply(struct bsr_connection *connection, struct packet_info
 	if (get_ldev_if_state(device, D_DETACHING)) {
 		bsr_rs_complete_io(peer_device, sector, __FUNCTION__);
 
-		// DW-1886
 		if (is_sync_target(peer_device))
 			peer_device->rs_send_req -= size;
 
@@ -11324,14 +11229,14 @@ static int got_NegRSDReply(struct bsr_connection *connection, struct packet_info
 		case P_NEG_RS_DREPLY:
 			bsr_rs_failed_io(peer_device, sector, size);
 
-			// BSR-443 fix bug that Synchronization stops when SyncSource io-error occurs continuously.
+			// fix bug that Synchronization stops when SyncSource io-error occurs continuously.
 			// Increase rs_sect_in to decrease the value of rs_in_flight normally in bsr_rs_number_requests().
 			atomic_add(size >> 9, &peer_device->rs_sect_in);
 			
 			break;
 		case P_RS_CANCEL:
-			// DW-1807 Ignore P_RS_CANCEL if peer_device is not in resync.
-			// DW-1846 receive data when synchronization is in progress.
+			// Ignore P_RS_CANCEL if peer_device is not in resync.
+			// receive data when synchronization is in progress.
 			if (is_sync_target(peer_device)) {
 				mutex_lock(&device->bm_resync_and_resync_timer_fo_mutex);
 
@@ -11466,7 +11371,6 @@ static int w_send_out_of_sync(struct bsr_work *w, int cancel)
 		}
 	}
 	rcu_read_unlock();
-	// BSR-1036 
 	spin_lock(&g_unacked_lock);
 	if (!test_bit(__EE_WAS_LOST_REQ, &peer_req->flags)) {
 		struct bsr_peer_request *peer_request;
@@ -11497,7 +11401,7 @@ static void notify_sync_targets_or_free(struct bsr_peer_request *peer_req, u64 i
 			peer_req->send_oos_peer_device = peer_device;
 			peer_req->send_oos_in_sync = in_sync;
 			peer_req->w.cb = w_send_out_of_sync;
-			// BSR-1036 set the flag and add unacked_peer_requests list because peer_device may have been destroy when calling callback.
+			// set the flag and add unacked_peer_requests list because peer_device may have been destroy when calling callback.
 			spin_lock(&g_unacked_lock);
 			list_add_tail(&peer_req->recv_order, &peer_req->peer_device->connection->unacked_peer_requests);
 			spin_unlock(&g_unacked_lock);
@@ -11541,16 +11445,16 @@ found:
 
 	list_for_each_entry_safe_ex(struct bsr_peer_request, peer_req, tmp, &work_list, recv_order) {
 		u64 in_sync_b;
-		// DW-1872 you must set the device that matches the peer_request.
+		// you must set the device that matches the peer_request.
 		struct bsr_device *device = peer_req->peer_device->device;
 		struct bsr_peer_device *peer_device = peer_req->peer_device;
-		// DW-1099 Do not set or clear sender's out-of-sync, it's only for managing neighbor's out-of-sync.
+		// Do not set or clear sender's out-of-sync, it's only for managing neighbor's out-of-sync.
 		ULONG_PTR set_sync_mask = UINTPTR_MAX;
 
 		if (get_ldev(device)) {
 			in_sync_b = node_ids_to_bitmap(device, in_sync);
 
-			// DW-1099 Do not set or clear sender's out-of-sync, it's only for managing neighbor's out-of-sync.
+			// Do not set or clear sender's out-of-sync, it's only for managing neighbor's out-of-sync.
 			clear_bit(peer_device->bitmap_index, &set_sync_mask);
 			bsr_set_sync(__FUNCTION__, device, peer_req->i.sector,
 				peer_req->i.size, ~(ULONG_PTR)in_sync_b, (ULONG_PTR)set_sync_mask);
@@ -11594,17 +11498,7 @@ static void cleanup_unacked_peer_requests(struct bsr_connection *connection)
 	list_splice_init(&connection->peer_requests, &work_list);
 	spin_unlock_irq(&resource->req_lock);
 	list_for_each_entry_safe_ex(struct bsr_peer_request, peer_req, tmp, &work_list, recv_order) {
-		struct bsr_peer_device *peer_device = peer_req->peer_device;
-		struct bsr_device *device = peer_device->device;
-		int bitmap_index = peer_device->bitmap_index;
-		ULONG_PTR mask = ~(bitmap_index != -1 ? 1UL << bitmap_index : 0UL);
-
-		if (get_ldev(device)) {
-			bsr_set_sync(__FUNCTION__, device, peer_req->i.sector, peer_req->i.size,
-				mask, mask);
-			bsr_al_complete_io(__FUNCTION__, device, &peer_req->i);
-			put_ldev(__FUNCTION__, device);
-		}
+		account_unacked_peer_write(peer_req);
 		list_del(&peer_req->recv_order);
 		notify_sync_targets_or_free(peer_req, 0);
 	}
@@ -11626,7 +11520,7 @@ static void destroy_request(struct kref *kref)
 	struct bsr_peer_device *peer_device;
 
 	list_del(&req->tl_requests);
-	// BSR-1195 set req_last_barrier_acked to null when removing tl_requests
+	// set req_last_barrier_acked to null when removing tl_requests
 	for_each_peer_device(peer_device, device) {	
 		if (peer_device->connection->req_last_barrier_acked == req)
 			peer_device->connection->req_last_barrier_acked = NULL;
@@ -11636,7 +11530,7 @@ static void destroy_request(struct kref *kref)
 		bsr_free_accelbuf(req->device, req->req_databuf, req->bio_status.size);
 		req->req_databuf = NULL;
 	}
-	// DW-1925 improvement req-buf-size
+	// improvement req-buf-size
 	atomic_dec(&req->device->resource->req_write_cnt);
 	mempool_free(req, bsr_request_mempool);
 }
@@ -11717,7 +11611,6 @@ static struct meta_sock_cmd ack_receiver_tbl[] = {
 	[P_TWOPC_NO]        = { sizeof(struct p_twopc_reply), got_twopc_reply },
 	[P_TWOPC_RETRY] = { sizeof(struct p_twopc_reply), got_twopc_reply },
 	[P_UUID_ACK] = { 0, got_uuid_ack },
-	// BSR-1039
 	[P_RS_WRITE116_ACK] = { sizeof(struct p_block116_ack), got_BlockAck },
 };
 
@@ -11752,10 +11645,10 @@ int bsr_ack_receiver(struct bsr_thread *thi)
 
 		bsr_reclaim_net_peer_reqs(connection);
 
-		// DW-1539 alarm req-buf overflow and disconnect
+		// alarm req-buf overflow and disconnect
 		if (connection->resource->breqbuf_overflow_alarm) {
 			bsr_err(6, BSR_LC_REQUEST, connection, "Request Buffer Overflow Occurred");
-			// DW-1925 DISCONNECT or not based on on-req-write-congestion
+			// DISCONNECT or not based on on-req-write-congestion
 			if (connection->resource->res_opts.on_req_write_congestion == ORWC_DISCONNECT) 	
 				goto reconnect;
 		}
@@ -11934,7 +11827,7 @@ void bsr_send_acks_wf(struct work_struct *ws)
 		bsr_uncork(connection, CONTROL_STREAM);
 
 	if (err)
-		change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD); // DW-637 "change_state(C_DISCONNECTING)" is a problem that go to standalone status on disconnecting phase.
+		change_cstate_ex(connection, C_NETWORK_FAILURE, CS_HARD); // "change_state(C_DISCONNECTING)" is a problem that go to standalone status on disconnecting phase.
 }
 
 void bsr_send_peer_ack_wf(struct work_struct *ws)
@@ -11943,8 +11836,8 @@ void bsr_send_peer_ack_wf(struct work_struct *ws)
 		container_of(ws, struct bsr_connection, peer_ack_work);
 
 	if (process_peer_ack_list(connection)){
-		// DW-1301 avoid a connection to go Standalone.  	
-		// DW-1785 If it is not already in C_DISCONNECTING state, change it.
+		// avoid a connection to go Standalone.
+		// If it is not already in C_DISCONNECTING state, change it.
 		if (connection->cstate[NOW] != C_DISCONNECTING) {
 			bsr_debug(47, BSR_LC_STATE, connection, "change the connection state to C_UNCONNECTED");
 			__change_cstate(connection, C_UNCONNECTED);
@@ -11952,7 +11845,7 @@ void bsr_send_peer_ack_wf(struct work_struct *ws)
 	}
 }
 
-// DW-1191 send queued out-of-syncs, it doesn't rely on bsr request.
+// send queued out-of-syncs, it doesn't rely on bsr request.
 void bsr_send_out_of_sync_wf(struct work_struct *ws)
 {
 	struct bsr_peer_device *peer_device =

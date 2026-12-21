@@ -2,7 +2,7 @@
 
 #include <linux/blkdev.h>
 
-// BSR-1037 rhel 9.1(5.14.0-162.6.1.el9_1.x86_64)
+// rhel 9.1(5.14.0-162.6.1.el9_1.x86_64)
 unsigned int foo(struct block_device *bdev)
 {
 	return bdev_max_discard_sectors(bdev);

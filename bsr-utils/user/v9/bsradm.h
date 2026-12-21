@@ -26,7 +26,7 @@
 
 #define API_VERSION 2
 
-// BSR-867 support multi platforms confiquration
+// support multi platforms confiquration
 #define CONFIG_MULTI_PLATFORM 1
 
 struct d_name
@@ -42,7 +42,6 @@ struct d_option
 	STAILQ_ENTRY(d_option) link;
 	char* name;
 	char* value;
-	// BSR-1635
 	struct options *children; /* non-NULL for nested userdata blocks */
 	unsigned int mentioned  :1 ; // for the adjust command.
 	unsigned int is_escaped :1 ;
@@ -58,7 +57,6 @@ struct d_address
 	char* port;
 	char* af;
 	int is_local_address : 1;
-	// BSR-1409
 	bool is_hname_address : 1;
 };
 
@@ -69,9 +67,8 @@ struct d_proxy_info
 	struct d_address outside;
 	struct options options; /* named proxy_options in other places */
 	struct options plugins; /* named proxy_plugins in other places */
-	// BSR-1409
 	char* group;
-	// BSR-1514 setting up port forwarding for proxy
+	// setting up port forwarding for proxy
 	struct d_address public_inside;
 	struct d_address public_outside;
 };
@@ -116,7 +113,7 @@ struct d_volume
 	int v_device_line;
 	int v_disk_line;
 	int v_meta_disk_line;
-	char* platform; // BSR-867
+	char* platform;
 
 	/* Do not dump an explicit volume section */
 	unsigned int implicit :1 ;
@@ -140,7 +137,6 @@ struct d_host_info
 	struct names on_hosts;
 	struct volumes volumes;
 	struct d_address address;
-	// BSR-1433
 	struct d_address public_address; 
 	struct d_proxy_info *proxy_compat_only; /* parsed here, only for 8.4 compatibility */
 	STAILQ_ENTRY(d_host_info) link;
@@ -151,15 +147,12 @@ struct d_host_info
 	unsigned int by_address:1; /* Match to machines by address, not by names (=on_hosts) */
 	unsigned int used_as_me:1; /* May be set in set_me_in_resource() */
 	unsigned int require_minor:1; /* Requires device */
-	// BSR-718
 	struct options node_options; /* Additional per host options */
 	char* node_id;
-	// BSR-859
 	char* node_name;
-	char* platform; // BSR-867
-	char* group; // BSR-1409
-	STAILQ_ENTRY(d_host_info) group_link; // BSR-1409
-	// BSR-1549
+	char* platform;
+	char* group;
+	STAILQ_ENTRY(d_host_info) group_link;
 	bool full_sync_on_fail;
 };
 
@@ -177,10 +170,9 @@ STAILQ_HEAD(groups, d_group_info);
 struct hname_address
 {
 	char *name;			/* parsed */
-	char *group;		/* BSR-1409 */
+	char *group;
 	int config_line;		/* parsed here */
 	struct d_address address;	/* parsed */
-	// BSR-1433
 	struct d_address public_address;	
 	struct d_proxy_info *proxy;     /* parsed here */
 	struct d_host_info *host_info;	/* determined in post_parse */
@@ -200,7 +192,7 @@ struct path
 	struct hname_address_pairs hname_address_pairs; /* parsed here */
 
 	struct d_address *my_address; /* determined in set_me_in_resource() */
-	struct d_address *my_public_address; // BSR-1514 used by external proxy support
+	struct d_address *my_public_address; // used by external proxy support
 	struct d_address *peer_address;
 	struct d_address *connect_to;
 	struct d_proxy_info *my_proxy;
@@ -208,6 +200,7 @@ struct path
 
 	unsigned int implicit:1;
 	unsigned int adj_seen:1;
+	unsigned int group_generated:1; /* derived HA candidate path */
 	STAILQ_ENTRY(path) link;
 };
 STAILQ_HEAD(paths, path);
@@ -239,7 +232,7 @@ STAILQ_HEAD(connections, connection);
 struct mesh
 {
 	struct names hosts; /* parsed here. Expanded to connections in post_parse */
-	struct names groups; // BSR-1409
+	struct names groups;
 	struct options net_options;
 	STAILQ_ENTRY(mesh) link;
 };
@@ -255,7 +248,6 @@ struct d_resource
 
 	struct d_host_info* me;
 	struct hosts all_hosts;
-	// BSR-1409
 	struct groups all_groups;
 
 	struct meshes meshes;
@@ -264,13 +256,11 @@ struct d_resource
 	struct options disk_options;
 	struct options pd_options; /* peer device options */
 	struct options res_options;
-	// BSR-718
 	struct options node_options;
 	struct options startup_options;
 	struct options handlers;
 	struct options proxy_options;
 	struct options proxy_plugins;
-	// BSR-1635
 	struct options userdata; /* free-form user data */
 	STAILQ_ENTRY(d_resource) link;
 	char *config_file; /* The config file this resource is define in.*/
@@ -326,12 +316,11 @@ struct adm_cmd {
 	/* need_peer could also be named iterate_peers */
 	unsigned int need_peer:1;
 	unsigned int is_proxy_cmd:1;
-	unsigned int is_status_cmd:1; /* BSR-1031 */
-	unsigned int uc_dialog:1; /* May show usage count dialog */
+	unsigned int is_status_cmd:1;
 	unsigned int test_config:1; /* Allow -t option */
 	unsigned int disk_required:1; /* cmd needs vol->disk or vol->meta_[disk|index] */
 	unsigned int iterate_paths:1; /* cmd needs path set, eventually iterate over all */
-	unsigned int exclude_parse_show:1; /* BSR-824 BSR-808 cmd excludes parsing of bsrsetup show results */ 
+	unsigned int exclude_parse_show:1; /* cmd excludes parsing of bsrsetup show results */
 };
 
 struct cfg_ctx {
@@ -365,7 +354,6 @@ enum {
 extern int _adm_adjust(const struct cfg_ctx *ctx, int flags);
 extern int is_equal(struct context_def *ctx, struct d_option *a, struct d_option *b);
 
-// DW-889
 extern struct d_resource *running_res_by_name(const char *name, bool parse);
 
 extern struct adm_cmd new_minor_cmd;
@@ -393,7 +381,6 @@ extern struct adm_cmd proxy_conn_down_cmd;
 extern struct adm_cmd proxy_conn_up_cmd;
 extern struct adm_cmd proxy_conn_plugins_cmd;
 extern struct adm_cmd proxy_reconf_cmd;
-// BSR-1392
 extern struct adm_cmd apply_persist_role_cmd;
 extern struct adm_cmd minor_mount_path_cmd;
 
@@ -449,8 +436,6 @@ enum bsr_cfg_stage {
 
 extern void schedule_deferred_cmd(struct adm_cmd *, const struct cfg_ctx *, enum bsr_cfg_stage);
 extern void mark_deferred_up_commands(const struct cfg_ctx *, bool no_handler);
-extern void maybe_exec_legacy_bsradm(char **argv);
-extern void uc_node(enum usage_count_type type);
 extern int have_ip(const char *af, const char *ip, struct ifreq *ifreq_list);
 extern void free_opt(struct d_option *item);
 typedef enum {SETUP_MULTI, CTX_FIRST, WOULD_ENABLE_DISABLED, WOULD_ENABLE_MULTI_TIMES} checks;
@@ -508,7 +493,7 @@ struct d_resource *parse_bsrsetup_show(const char *name);
 
 extern char *config_file;
 extern char *config_save;
-// DW-1569 incorrect output of config file name from dump/dump-xml.
+// incorrect output of config file name from dump/dump-xml.
 extern char *parse_file;
 extern int config_valid;
 extern struct resources config;
@@ -590,11 +575,9 @@ extern struct names backend_options;
 #define for_each_volume(var, head) STAILQ_FOREACH(var, head, link)
 #define for_each_volume_safe(var, next, head) STAILQ_FOREACH_SAFE(var, next, head, link)
 #define for_each_host(var, head) STAILQ_FOREACH(var, head, link)
-// BSR-1409
 #define for_each_host_link(var, head, link) STAILQ_FOREACH(var, head, link)
 #define for_each_connection(var, head) STAILQ_FOREACH(var, head, link)
 #define for_each_path(var, head) STAILQ_FOREACH(var, head, link)
-// BSR-1409
 #define for_each_group(var, head) STAILQ_FOREACH(var, head, link)
 
 #define insert_volume(head, elem) STAILQ_INSERT_ORDERED(head, elem, link)
@@ -604,7 +587,6 @@ extern struct names backend_options;
 	STAILQ_INSERT_TAIL(head, e, link);		\
 } while (false)
 
-// BSR-1409
 #define insert_link_tail(head, elem, link) do {			\
 	typeof(*elem) *e = (elem); /* evaluate once */	\
 	STAILQ_INSERT_TAIL(head, e, link);		\

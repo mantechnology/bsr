@@ -80,7 +80,7 @@ __bsradm_subcmd_options() {
 
 _bsradm() {
 	local BSRADM="env BSR_DONT_WARN_ON_VERSION_MISMATCH=1 ${COMP_WORDS[0]}"
-	local bsradm_command_list=' attach disk-options detach connect net-options disconnect up resource-options down primary secondary invalidate invalidate-remote outdate verify pause-sync resume-sync resize adjust wait-connect role cstate dstate dump wait-connect wait-con-int create-md dump-md wipe-md get-gi show-gi help apply-al hidden-commands '
+	local bsradm_command_list=' attach disk-options detach connect net-options disconnect up resource-options down primary secondary invalidate invalidate-remote outdate verify pause-sync resume-sync resize adjust wait-connect role cstate dstate dump find-node find-node-xml wait-connect wait-con-int create-md dump-md wipe-md get-gi show-gi help apply-al hidden-commands '
 
 	# Redefine the bsradm we use in __bsradm_all_resources and
 	# __bsradm_resources_by_status, if running in stacked mode

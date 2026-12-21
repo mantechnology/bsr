@@ -55,7 +55,7 @@
 #define EXIT_NO_FAMILY 20
 #define EXIT_SEND_ERR 20
 #define EXIT_RECV_ERR 20
-#define EXIT_TIMED_OUT 20
+#define EXIT_TIMED_OUT CHECK_FS_TIMEOUT_EXIT_CODE
 #define EXIT_NOSOCK 30
 #define EXIT_THINKO 42
 
@@ -88,7 +88,6 @@
 #include "wrap_printf.h"
 #include "bsrsetup_colors.h"
 
-// BSR-1002
 #ifdef _WIN
 #include <iphlpapi.h>
 #include <netioapi.h>
@@ -105,12 +104,12 @@ static struct nlattr *global_attrs[128];
 #define ntb(t)	nested_attr_tb[__nla_type(t)]
 
 #ifdef _WIN
-// BSR-1066
 #define MVOL_TYPE		0x9800
 #define IOCTL_MVOL_TEMP_MOUNT_VOLUME	CTL_CODE(MVOL_TYPE, 16, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_MVOL_DISMOUNT_VOLUME		CTL_CODE(MVOL_TYPE, 17, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define CMD_TIMEOUT_MEDIUM_DEF 121
 #endif
+#include "check_fs_timeout.h"
+static unsigned int check_fs_timeout = CHECK_FS_TIMEOUT_DEFAULT;
 
 #ifdef PRINT_NLMSG_LEN
 /* I'm to lazy to check the maximum possible nlmsg length by hand */
@@ -257,7 +256,7 @@ struct bsr_cmd {
 	bool lockless;
 	struct context_def *ctx;
 	const char *summary;
-	bool is_status_cmd; // BSR-1031
+	bool is_status_cmd;
 };
 
 // other functions
@@ -282,7 +281,6 @@ static int role_cmd(struct bsr_cmd *cm, int argc, char **argv);
 static int cstate_cmd(struct bsr_cmd *cm, int argc, char **argv);
 static int dstate_cmd(struct bsr_cmd *cm, int argc, char **argv);
 static int check_resize_cmd(struct bsr_cmd *cm, int argc, char **argv);
-// BSR-823
 static int check_fs_cmd(struct bsr_cmd *cm, int argc, char **argv);
 static int show_or_get_gi_cmd(struct bsr_cmd *cm, int argc, char **argv);
 
@@ -352,6 +350,11 @@ struct peer_devices_list {
 static struct peer_devices_list *list_peer_devices(char *);
 static void free_peer_devices(struct peer_devices_list *);
 
+static struct option check_fs_options[] = {
+    { "timeout", required_argument, 0, 't' },
+    { 0, 0, 0, 0 }
+};
+
 struct option wait_cmds_options[] = {
 	{ "wfc-timeout", required_argument, 0, 't' },
 	{ "degr-wfc-timeout", required_argument, 0, 'd'},
@@ -366,13 +369,13 @@ struct option events_cmd_options[] = {
 	{ "now", no_argument, 0, 'n' },
 	{ "poll", no_argument, 0, 'p' },
 	{ "color", optional_argument, 0, 'c' },
-	// BSR-1124 old and new state output options
+	// old and new state output options
 	{ "diff", no_argument, 0, 'd' },
-	// BSR-1125 sync progress output options
+	// sync progress output options
 	{ "sync", no_argument, 0, 'S'},
-	// BSR-1127 sync event output interval options
+	// sync event output interval options
 	{ "interval", required_argument, 0, 'i'},
-	// BSR-1128 json format output options
+	// json format output options
 	{ "json", no_argument, 0, 'j'},
 	{ }
 };
@@ -387,7 +390,7 @@ static struct option status_cmd_options[] = {
 	{ "statistics", no_argument, 0, 's' },
 	{ "color", optional_argument, 0, 'c' },
 	{ "json", no_argument, 0, 'j' },
-	// BSR-1111 unit(K,M,G,T) output
+	// unit(K,M,G,T) output
 	{ "readability", no_argument, 0, 'r' },
 	{}
 };
@@ -407,7 +410,6 @@ struct bsr_cmd commands[] = {
 	 .ctx = &secondary_cmd_ctx,
 	 .summary = "Change the role of a node in a resource to secondary." },
 
-	// BSR-1392
 	{"apply-persist-role", CTX_RESOURCE, BSR_ADM_APPLY_PERSIST_ROLE, NO_PAYLOAD, F_CONFIG_CMD,
 	 .summary = "Apply role of a resource previously." },
 
@@ -455,7 +457,7 @@ struct bsr_cmd commands[] = {
 	 .bsr_args = (struct bsr_argument[]) {
 		{ "local-addr", T_my_addr, conv_addr },
 		{ "remote-addr", T_peer_addr, conv_addr },
-		// BSR-1387 add "disable-ip-verification", which is the global config
+		// add "disable-ip-verification", which is the global config
 		{ "disable-ip-verify", T_disable_ip_verify, conv_u32 },
 		{ } },
 	 .ctx = &path_cmd_ctx,
@@ -490,7 +492,7 @@ struct bsr_cmd commands[] = {
 	{"resource-options", CTX_RESOURCE, BSR_ADM_RESOURCE_OPTS, BSR_NLA_RESOURCE_OPTS,
 		F_CONFIG_CMD,
 	 .set_defaults = true,
-	 .ctx = &resource_options_ctx,
+	 .ctx = &resource_options_cmd_ctx,
 	 .summary = "Change the resource options of an existing resource." },
 
 	{"node-options", CTX_RESOURCE, BSR_ADM_NODE_OPTS, BSR_NLA_NODE_OPTS,
@@ -568,8 +570,8 @@ struct bsr_cmd commands[] = {
 	{"check-resize", CTX_MINOR, 0, NO_PAYLOAD, check_resize_cmd,
 	 .lockless = true,
 	 .summary = "Remember the current size of a lower-level device." },
-	// BSR-823
 	{"check-fs", CTX_MINOR, 0, NO_PAYLOAD, check_fs_cmd,
+     .options = check_fs_options,
 	 .lockless = true,
 	 .summary = "Check a filesystem of a backing device." },
 	{"events2", CTX_RESOURCE | CTX_ALL, F_NEW_EVENTS_CMD(print_notifications),
@@ -613,7 +615,7 @@ struct bsr_cmd commands[] = {
 	 .bsr_args = (struct bsr_argument[]) {
 		 { "node_id",		T_node_id,	conv_u32 },
 		 { } },
-	 .ctx = &resource_options_ctx,
+	 .ctx = &resource_options_cmd_ctx,
 	 .summary = "Create a new resource." },
 
 	{"new-minor", CTX_RESOURCE | CTX_MINOR | CTX_VOLUME | CTX_MULTIPLE_ARGUMENTS,
@@ -631,7 +633,6 @@ struct bsr_cmd commands[] = {
 		 { "peer_node_id",	T_forget_peer_node_id,	conv_u32 },
 		 { } },
 	 .summary = "Completely remove any reference to a unconnected peer from meta-data." },
-	 // BSR-1552
 	 #ifdef _LIN
 	{"minor-mount-path", CTX_MINOR, BSR_ADM_MINOR_MOUNT_PATH,
 		BSR_NLA_MINOR_MOUNT_PATH_PARMS, F_CONFIG_CMD,
@@ -739,16 +740,12 @@ static const char *error_messages[] = {
 	EM(ERR_CANT_CHANGE_SNDBUF_SIZE_WHEN_CONNECTED) = "Cannot change sndbuf-size when connected. Please disconnect first and change the attribute value with adjust command\n",
 	EM(ERR_CANT_CHANGE_SNDBUF_SIZE_WITHOUT_DEL_PEER) = "Cannot change sndbuf-size without del-peer command. Please run the 'del-peer' command first and change the attribute value with adjust command \n",
 	EM(ERR_VERIFY_NOT_RUNNING) = "Since verify is not running, it cannot be stopped.",
-	// BSR-1064
 	EM(ERR_VOL_LOCK_ACQUISITION_TIMEOUT) = "Failed due to timeout on volume lock acquisition. Please try the command again.",
-	// BSR-1393
 	EM(ERR_LOCAL_TARGET_ONLY) = "Failed because the local node is set to target-only.",
 	EM(ERR_PEER_TARGET_ONLY) = "Failed because the peer node is set to target-only.",
-	// BSR-1412
 	EM(ERR_NODE_UNSTABLE) = "Failed because it is node unstable",
 	EM(ERR_UNSUPPORTED_BTRFS_RAID) = "Failed because the Btrfs RAID is not supported",
 	EM(ERR_VERIFY_BTRFS_RAID) = "Failed to verify that it is Btrfs/RAID.",
-	// BSR-1648
 	EM(ERR_ATTACH_PRIMARY_DISKLESS) = "Refused to attach on primary while diskless. Use --force to override.",
 	EM(ERR_VERIFY_AUTO_SYNC) = "auto-sync option is only allowed on Primary node",
 };
@@ -867,7 +864,6 @@ static int conv_u32(struct bsr_argument *ad, struct msg_buff *msg,
 	return ERR_NO;
 }
 
-// BSR-1553
 static int conv_string(struct bsr_argument *ad, struct msg_buff *msg,
                        struct bsr_genlmsghdr *dhdr, char *arg)
 {
@@ -891,7 +887,6 @@ static void resolv6(const char *name, struct sockaddr_in6 *addr)
 
 	err = getaddrinfo(name, 0, &hints, &res);
 	if (err) {
-		// BSR-1415
 		if (disable_ip_verify)
 			return;
 		CLI_ERRO_LOG_STDERR(false, "getaddrinfo %s: %s", name, gai_strerror(err));
@@ -990,7 +985,7 @@ static bool convert_if_alias_to_scope_id(char **address, const char *ifa_name)
 	return false;
 }
 
-// BSR-1057 verify that the specified address has the same address locally.
+// verify that the specified address has the same address locally.
 static bool is_if_addr(char **address)
 {
 	char host[NI_MAXHOST];
@@ -1015,7 +1010,7 @@ static bool is_if_addr(char **address)
 		}
 
 		if (0 == strcmp(*address, host) ||
-			// BSR-1424 if only the address of an interface is the same, verify the alias of that interface.
+			// if only the address of an interface is the same, verify the alias of that interface.
 			(0 == strncmp(*address, host, len) && convert_if_alias_to_scope_id(address, ifa->ifa_name))) {
 			CLI_INFO_LOG(false, "found interface (%s), host (%s), address (%s)", ifa->ifa_name, host, *address);
 			freeifaddrs(ifaddr);
@@ -1035,7 +1030,6 @@ static bool is_if_addr(char **address)
 
 static void split_ipv6_addr(char **address, int *port, bool *re_alloc, bool is_peer)
 {
-	// BSR-1002
 	char *scopeId = NULL;
 	/* ipv6:[fe80::0234:5678:9abc:def1]:8000; */
 	char *b = strrchr(*address,']');
@@ -1057,20 +1051,19 @@ static void split_ipv6_addr(char **address, int *port, bool *re_alloc, bool is_p
 
 	scopeId = strrchr(*address, '%');
 
-	// BSR-1018 fix exception
+	// fix exception
 	if (!scopeId) {
 		// unique local address
 		return;
 	}
 	
-	// BSR-1026 remove scope_id if peer address
+	// remove scope_id if peer address
 	if (is_peer) {
 		*scopeId = 0;
 	}
 #ifdef _WIN
 	else {
-		// BSR-1002 bsr uses the alias as the default for ipv6 link-local
-		// BSR-1057
+		// bsr uses the alias as the default for ipv6 link-local
 		if (!is_if_addr(address))
 			exit(20);
 	}
@@ -1100,7 +1093,6 @@ static char* split_address(int *af, char** address, int* port, bool is_peer)
 	}
 
 	if (*af == AF_INET6 && address[0][0] == '[') {
-		// BSR-1002
 		bool re_alloc = false;
 		split_ipv6_addr(address, port, &re_alloc, is_peer);
 		if (re_alloc)
@@ -1133,17 +1125,14 @@ static int sockaddr_from_str(struct sockaddr_storage *storage, const char *str, 
 {
 	int af, port;
 	char *address = strdup(str);
-	// BSR-1002 
 	char *release_to = split_address(&af, &address, &port, is_peer);
 	if (af == AF_INET6) {
 		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)storage;
 
 		memset(sin6, 0, sizeof(*sin6));
 		resolv6(address, sin6);
-		// BSR-1415
 		sin6->sin6_family = af;
 		sin6->sin6_port = htons(port);
-		// BSR-1002
 		free(release_to);
 		/* sin6->sin6_len = sizeof(*sin6); */
 		return sizeof(*sin6);
@@ -1156,12 +1145,10 @@ static int sockaddr_from_str(struct sockaddr_storage *storage, const char *str, 
 		sin->sin_port = htons(port);
 		sin->sin_family = af;
 		sin->sin_addr.s_addr = resolv(address);
-		// BSR-1002
 		free(release_to);
 		return sizeof(*sin);
 	}
 
-	// BSR-1002
 	free(release_to);
 	return 0;
 }
@@ -1178,7 +1165,6 @@ static int conv_addr(struct bsr_argument *ad, struct msg_buff *msg,
 	else if (strncmp(arg, "peer:", 5) == 0)
 		arg += 5;
 
-	// BSR-1026
 	is_peer = (strcmp(ad->name, "remote-addr") == 0);
 	addr_len = sockaddr_from_str(&x, arg, is_peer);
 	
@@ -1378,7 +1364,7 @@ static int check_error(int err_no, char *desc)
 				/* Can not start resync, no local disks, try with bsrmeta */
 				rv = 16;
 			}
-			// DW-1626 Other programs use these return value. Return -SS_BARRIER_ACK_PENDING_TIMEOUT.
+			// Other programs use these return value. Return -SS_BARRIER_ACK_PENDING_TIMEOUT.
 			else if (err_no == SS_BARRIER_ACK_PENDING_TIMEOUT){
 				rv = -SS_BARRIER_ACK_PENDING_TIMEOUT; 
 			}
@@ -1421,14 +1407,263 @@ int bsr_tla_parse(struct nlmsghdr *nlh)
 
 
 
-// BSR-823 run filesystem check command
+// run filesystem check command
+
+
+#ifdef _WIN
+/* Keep cancellation deferred until the temporary volume mount is undone. */
+static const int check_fs_console_signals[] = { SIGINT, SIGTERM, SIGHUP };
+static struct {
+    pid_t owner;
+    UINT output_cp;
+    sigset_t blocked, original_mask;
+    struct sigaction original_actions[3];
+    bool installed[3], prepared;
+    volatile sig_atomic_t cancel_signal;
+} check_fs_console_guard;
+
+static void check_fs_console_signal(int signo)
+{
+    if (check_fs_console_guard.owner == getpid() && !check_fs_console_guard.cancel_signal)
+        check_fs_console_guard.cancel_signal = signo;
+}
+
+static int check_fs_console_end(void)
+{
+    int failed = 0, saved_errno = errno;
+    size_t i;
+    if (!check_fs_console_guard.prepared)
+        return 0;
+    if (sigprocmask(SIG_BLOCK, &check_fs_console_guard.blocked, NULL))
+        failed = 1;
+    if (check_fs_console_guard.output_cp &&
+        !SetConsoleOutputCP(check_fs_console_guard.output_cp))
+        failed = 1;
+    for (i = 0; i < 3; i++)
+        if (check_fs_console_guard.installed[i] &&
+            sigaction(check_fs_console_signals[i], &check_fs_console_guard.original_actions[i], NULL))
+            failed = 1;
+    check_fs_console_guard.prepared = false;
+    if (sigprocmask(SIG_SETMASK, &check_fs_console_guard.original_mask, NULL))
+        failed = 1;
+    errno = saved_errno;
+    return failed ? -1 : 0;
+}
+
+static int check_fs_console_begin(void)
+{
+    struct sigaction action;
+    size_t i;
+    UINT output_cp = GetConsoleOutputCP();
+    memset(&check_fs_console_guard, 0, sizeof(check_fs_console_guard));
+    check_fs_console_guard.owner = getpid();
+    check_fs_console_guard.output_cp = output_cp;
+    sigemptyset(&check_fs_console_guard.blocked);
+    for (i = 0; i < 3; i++)
+        sigaddset(&check_fs_console_guard.blocked, check_fs_console_signals[i]);
+    if (sigprocmask(SIG_BLOCK, &check_fs_console_guard.blocked, &check_fs_console_guard.original_mask))
+        return -1;
+    check_fs_console_guard.prepared = true;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = check_fs_console_signal;
+    action.sa_mask = check_fs_console_guard.blocked;
+    for (i = 0; i < 3; i++) {
+        if (sigaction(check_fs_console_signals[i], NULL, &check_fs_console_guard.original_actions[i]))
+            goto failed;
+        if (check_fs_console_guard.original_actions[i].sa_handler != SIG_DFL)
+            continue;
+        if (sigaction(check_fs_console_signals[i], &action, NULL))
+            goto failed;
+        check_fs_console_guard.installed[i] = true;
+    }
+    if (output_cp && !SetConsoleOutputCP(CP_UTF8))
+        goto failed;
+    return 0;
+failed:
+    check_fs_console_end();
+    return -1;
+}
+
+static void check_fs_console_child(void)
+{
+    size_t i;
+    if (!check_fs_console_guard.prepared)
+        return;
+    for (i = 0; i < 3; i++)
+        if (check_fs_console_guard.installed[i])
+            sigaction(check_fs_console_signals[i], &check_fs_console_guard.original_actions[i], NULL);
+    sigprocmask(SIG_SETMASK, &check_fs_console_guard.original_mask, NULL);
+}
+#endif
+
+/* Preserve the last percentage-bearing record, including stage and total.
+ * CHKDSK uses CR updates as well as newlines. Do not infer an overall percent
+ * from a localized stage percentage. Unsupported/binary output stays unknown. */
+static void check_fs_last_progress(const char *path, char *last, size_t size)
+{
+    FILE *fp = fopen(path, "rb");
+    char line[1024];
+    size_t used = 0;
+    int c, invalid = 0;
+    long length;
+    last[0] = '\0';
+    if (!fp)
+        return;
+    if (fseek(fp, 0, SEEK_END) || (length = ftell(fp)) < 0 ||
+        fseek(fp, length > 65536 ? length - 65536 : 0, SEEK_SET)) {
+        fclose(fp);
+        return;
+    }
+    /* Discard a record cut by the bounded tail read. */
+    if (length > 65536)
+        while ((c = fgetc(fp)) != EOF && c != '\r' && c != '\n') {}
+    do {
+        c = fgetc(fp);
+        if (c == '\r' || c == '\n' || c == EOF) {
+            line[used] = '\0';
+            if (!invalid && strchr(line, '%'))
+                snprintf(last, size, "%s", line);
+            used = 0;
+            invalid = 0;
+        } else if (used < sizeof(line) - 1) {
+            if ((unsigned char)c < 32 && c != '\t')
+                invalid = 1;
+            line[used++] = (char)c;
+        } else {
+            invalid = 1;
+        }
+    } while (c != EOF);
+    fclose(fp);
+}
+
+static int check_fs_reap(pid_t pid, int terminate)
+{
+    int status;
+    pid_t result;
+    /* Linux fsck may start filesystem-specific helpers in the same group. */
+#ifdef _LIN
+    if (terminate && kill(-pid, SIGKILL) && errno != ESRCH)
+        return -1;
+#else
+    if (terminate && kill(pid, SIGKILL) && errno != ESRCH) {
+        int kill_errno = errno;
+        /* CHKDSK may already be exiting after a console event. Cygwin can
+         * reject the signal while its completed child is still waitable. */
+        do {
+            result = waitpid(pid, &status, WNOHANG);
+        } while (result == -1 && errno == EINTR);
+        if (result == pid)
+            return 0;
+        errno = kill_errno;
+        return -1;
+    }
+#endif
+    do {
+        result = waitpid(pid, &status, 0);
+    } while (result == -1 && errno == EINTR);
+    return result == pid ? 0 : -1;
+}
+
+#ifdef _LIN
+/* SIGCHLD and cancellation are blocked before forking. Waiting for both
+ * synchronously avoids a signal arriving between a flag check and waitpid. */
+static pid_t check_fs_wait(int *status, const sigset_t *wait_set, int *cancel_signal)
+{
+    sigset_t cancel_set = *wait_set;
+    const struct timespec no_wait = { 0, 0 };
+    pid_t result;
+    int signo;
+
+    sigdelset(&cancel_set, SIGCHLD);
+    for (;;) {
+        signo = sigtimedwait(&cancel_set, NULL, &no_wait);
+        if (signo > 0)
+            goto canceled;
+        if (errno != EAGAIN && errno != EINTR)
+            return -1;
+
+        result = waitpid(-1, status, WNOHANG);
+        if (result != 0)
+            return result;
+
+        signo = sigwaitinfo(wait_set, NULL);
+        if (signo == SIGCHLD || (signo == -1 && errno == EINTR))
+            continue;
+        if (signo == -1)
+            return -1;
+canceled:
+        *cancel_signal = signo;
+        errno = EINTR;
+        return -1;
+    }
+}
+#endif
+
 int run_check_fs(char **argv, char *output_file)
 {
-#ifdef _WIN
-	pid_t timeout_pid, exited_pid;
-#endif
+    pid_t timeout_pid = -1, exited_pid;
+    static struct timespec started;
+    static bool check_started;
+    struct timespec now, finished, remaining;
+    char progress[1024];
+    const char *target = argv[1];
+    int arg;
 	pid_t pid;
 	int status, rv = -1;
+#ifdef _LIN
+    sigset_t wait_set, original_mask;
+    int original_parent_signal, cancel_signal = 0;
+    pid_t parent = getppid();
+#endif
+    if (clock_gettime(CLOCK_MONOTONIC, &now))
+        return -1;
+    /* All journal/filesystem stages in one check-fs share one deadline. */
+    if (!check_started) {
+        started = now;
+        check_started = true;
+    }
+    for (arg = 1; argv[arg]; arg++)
+        target = argv[arg];
+    remaining.tv_sec = check_fs_timeout - (now.tv_sec - started.tv_sec);
+    remaining.tv_nsec = started.tv_nsec - now.tv_nsec;
+    if (remaining.tv_nsec < 0) {
+        remaining.tv_sec--;
+        remaining.tv_nsec += 1000000000L;
+    }
+    if (remaining.tv_sec < 0) {
+        remaining.tv_sec = 0;
+        remaining.tv_nsec = 0;
+    }
+    if (check_fs_timeout)
+        CLI_INFO_LOG(false, "Filesystem check %s: timeout=%u seconds, output=%s",
+                     target, check_fs_timeout, output_file);
+    else
+        CLI_INFO_LOG(false, "Filesystem check %s: timeout=unlimited, output=%s",
+                     target, output_file);
+
+#ifdef _LIN
+    sigemptyset(&wait_set);
+    sigaddset(&wait_set, SIGINT);
+    sigaddset(&wait_set, SIGTERM);
+    sigaddset(&wait_set, SIGHUP);
+    sigaddset(&wait_set, SIGCHLD);
+    if (sigprocmask(SIG_BLOCK, &wait_set, &original_mask))
+        return -1;
+    if (prctl(PR_GET_PDEATHSIG, &original_parent_signal)) {
+        sigprocmask(SIG_SETMASK, &original_mask, NULL);
+        return -1;
+    }
+    /* bsradm normally requests SIGKILL on its own exit. While supervising
+     * a checker group, use a catchable signal so grandchildren are cleaned. */
+    if (prctl(PR_SET_PDEATHSIG, SIGTERM)) {
+        sigprocmask(SIG_SETMASK, &original_mask, NULL);
+        return -1;
+    }
+    if (getppid() != parent) {
+        cancel_signal = SIGTERM;
+        goto out;
+    }
+#endif
 
 	fflush(stdout);
 	fflush(stderr);
@@ -1437,12 +1672,18 @@ int run_check_fs(char **argv, char *output_file)
 	
 	if (pid == -1) {
 		CLI_ERRO_LOG_STDERR(false,  "Can not fork");
-		return -1;
+		goto out;
 	}
 	if (pid == 0) {
 		FILE *f_out;
 #ifdef _LIN
+        setpgid(0, 0);
 		prctl(PR_SET_PDEATHSIG, SIGKILL);
+        sigprocmask(SIG_SETMASK, &original_mask, NULL);
+#endif
+
+#ifdef _WIN
+        check_fs_console_child();
 #endif
 
 		f_out = freopen(output_file, "w", stdout);
@@ -1458,48 +1699,150 @@ int run_check_fs(char **argv, char *output_file)
 		exit(10);
 	}
 
+#ifdef _LIN
+    setpgid(pid, pid);
+#endif
+    /* Unlimited checks have no timer process. */
+    if (check_fs_timeout) {
+        timeout_pid = fork();
+        if (timeout_pid == -1) {
+            CLI_ERRO_LOG_STDERR(false, "Could not start filesystem check timer.");
+            if (check_fs_reap(pid, 1)) {
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check process.");
 #ifdef _WIN
-	// BSR-1066 timeout handling for chkdsk cmd
-	timeout_pid = fork();
-	if(timeout_pid == 0) {
-		sleep(CMD_TIMEOUT_MEDIUM_DEF);
-		exit(0);
-	}
+                rv = CHECK_FS_VOLUME_ERROR;
+#endif
+            }
+            goto out;
+        }
+        if (timeout_pid == 0) {
+#ifdef _LIN
+            setpgid(0, 0);
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            sigprocmask(SIG_SETMASK, &original_mask, NULL);
+#endif
+#ifdef _WIN
+            check_fs_console_child();
+#endif
+            while (nanosleep(&remaining, &remaining) && errno == EINTR) {}
+            exit(0);
+        }
+#ifdef _LIN
+        setpgid(timeout_pid, timeout_pid);
+#endif
+    }
 	
+#ifdef _WIN
+    if (check_fs_console_guard.prepared)
+        sigprocmask(SIG_SETMASK, &check_fs_console_guard.original_mask, NULL);
+#endif
 	while (1) {
-		exited_pid = waitpid(-1, &status, 0);
+#ifdef _LIN
+        exited_pid = check_fs_wait(&status, &wait_set, &cancel_signal);
+        if (cancel_signal) {
+            if (check_fs_reap(pid, 1))
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check process.");
+            if (timeout_pid > 0 && check_fs_reap(timeout_pid, 1))
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check timer.");
+            break;
+        }
+#else
+        /* Polling avoids losing a cancellation between checking the flag and
+         * entering waitpid. Keep the Windows/Cygwin wait path independent of
+         * the Linux sigwait implementation. */
+        if (check_fs_console_guard.cancel_signal) {
+            if (check_fs_reap(pid, 1))
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check process.");
+            if (timeout_pid > 0 && check_fs_reap(timeout_pid, 1))
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check timer.");
+            break;
+        }
+        exited_pid = waitpid(-1, &status, WNOHANG);
+        if (exited_pid == 0) {
+            const struct timespec interval = { 0, 100000000L };
+            nanosleep(&interval, NULL);
+            continue;
+        }
+#endif
 		if (exited_pid == -1) {
-			if (errno != EINTR) {
-				break;
-			}
-		} else if (exited_pid == timeout_pid) {
-			kill(pid, SIGKILL);
-			rv = 20; // EXIT_TIMED_OUT
-			break;
-		} else if (exited_pid == pid) {
-			kill(timeout_pid, SIGKILL);
-			if (WIFEXITED(status)) {
-				rv = WEXITSTATUS(status);
-				if (rv == 10)
-					rv = -1;
-				break;
-			}
-		}
+            if (errno != EINTR) {
+                if (check_fs_reap(pid, 1)) {
+                    CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check process.");
+#ifdef _WIN
+                    rv = CHECK_FS_VOLUME_ERROR;
+#endif
+                }
+                if (timeout_pid > 0 && check_fs_reap(timeout_pid, 1)) {
+                    CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check timer.");
+#ifdef _WIN
+                    rv = CHECK_FS_VOLUME_ERROR;
+#endif
+                }
+                break;
+            }
+        } else if (exited_pid == timeout_pid) {
+            /* Prefer an already-completed check at the deadline. */
+            exited_pid = waitpid(pid, &status, WNOHANG);
+            if (exited_pid == pid) {
+                rv = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#ifdef _WIN
+                if (WIFSIGNALED(status))
+                    rv = 128 + WTERMSIG(status);
+#endif
+                if (rv == 10)
+                    rv = -1;
+                break;
+            }
+            rv = EXIT_TIMED_OUT;
+            if (check_fs_reap(pid, 1)) {
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check process.");
+#ifdef _WIN
+                rv = CHECK_FS_VOLUME_ERROR;
+#endif
+            }
+            check_fs_last_progress(output_file, progress, sizeof(progress));
+            if (!clock_gettime(CLOCK_MONOTONIC, &finished)) {
+                double elapsed = finished.tv_sec - started.tv_sec +
+                    (finished.tv_nsec - started.tv_nsec) / 1000000000.0;
+                CLI_ERRO_LOG_STDERR(false, "Filesystem check %s timed out: timeout=%u seconds, elapsed=%.1f seconds; last progress output: %s; output=%s",
+                    target, check_fs_timeout, elapsed,
+                    progress[0] ? progress : "unavailable", output_file);
+            } else {
+                CLI_ERRO_LOG_STDERR(false, "Filesystem check %s timed out: timeout=%u seconds, elapsed=unavailable; last progress output: %s; output=%s",
+                    target, check_fs_timeout, progress[0] ? progress : "unavailable", output_file);
+            }
+            break;
+        } else if (exited_pid == pid) {
+            rv = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#ifdef _WIN
+            if (WIFSIGNALED(status))
+                rv = 128 + WTERMSIG(status);
+#endif
+            if (rv == 10)
+                rv = -1;
+            if (timeout_pid > 0 && check_fs_reap(timeout_pid, 1)) {
+                CLI_ERRO_LOG_STDERR(false, "Could not terminate/reap filesystem check timer.");
+#ifdef _WIN
+                rv = CHECK_FS_VOLUME_ERROR;
+#else
+                rv = -1;
+#endif
+            }
+            break;
+        }
 	}
-#else // _LIN
-	while (1) {
-		if (waitpid(pid, &status, 0) == -1) {
-			if (errno != EINTR)
-				break;
-		} else {
-			if (WIFEXITED(status)) {
-				rv = WEXITSTATUS(status);
-				if (rv == 10)
-					rv = -1;
-				break;
-			}
-		}
-	}
+
+
+out:
+#ifdef _LIN
+    if (cancel_signal) {
+        CLI_ERRO_LOG_STDERR(false, "Filesystem check %s canceled by signal %d.",
+                            target, cancel_signal);
+        /* Cancellation aborts the command, never the full-sync fallback. */
+        exit(128 + cancel_signal);
+    }
+    prctl(PR_SET_PDEATHSIG, original_parent_signal);
+    sigprocmask(SIG_SETMASK, &original_mask, NULL);
 #endif
 
 	fflush(stdout);
@@ -1526,10 +1869,9 @@ static bool unlock_volume(char dev_letter)
 
 	CloseHandle(handle);
 
-	return ret;
+	return ret && !MsgBuff[0];
 }
 
-// BSR-1267
 static bool lock_volume(char dev_letter, int is_fs)
 {
 	DWORD dwReturned;
@@ -1574,10 +1916,8 @@ static int is_fastsync()
 	return lResult;
 }
 
-// BSR-1066
 static int need_filesystem_recovery(char dev_letter)
 {
-	char cmd[10];
 	int ret = 0;
 	int fast_sync = 0;
 	FILE *fp;
@@ -1602,36 +1942,84 @@ static int need_filesystem_recovery(char dev_letter)
 	// remove old log files
 	remove(fs_check_log);
 
-	unlock_volume(dev_letter);
-	// BSR-1267 verify that the file system exists on the volume.
+    /* Cover the entire writable interval, including filesystem discovery
+     * and relock. Children restore the inherited actions before running. */
+    if (check_fs_console_begin()) {
+        CLI_ERRO_LOG_STDERR(false, "Could not prepare filesystem check cancellation and console state.");
+        return CHECK_FS_VOLUME_ERROR;
+    }
+    if (!unlock_volume(dev_letter)) {
+        CLI_ERRO_LOG_STDERR(false, "Temporary volume mount was refused; filesystem check is not run.");
+        ret = CHECK_FS_VOLUME_ERROR;
+        goto out;
+    }
+	// verify that the file system exists on the volume.
 	if (GetVolumeInformation(path_letter, NULL, 0, NULL, NULL, &fs_flags, fs_name, MAX_PATH + 1) && fs_name[0]) {
 		is_fs = 1;
 	}
 
-	/// BSR-1066 volume temporary mount to run chkdsk
+	/// volume temporary mount to run chkdsk
 	ret = run_check_fs(argv, fs_check_log);
-	lock_volume(dev_letter, is_fs);
+    /* A just-remounted filesystem may not have been discoverable before
+     * CHKDSK. Preserve a positive result, but retry before deciding to skip
+     * the filesystem dismount when restoring Secondary protection. */
+    if (!is_fs) {
+        BOOL found_fs;
+        DWORD fs_error;
+        fs_name[0] = '\0';
+        found_fs = GetVolumeInformation(path_letter, NULL, 0, NULL, NULL,
+                                        &fs_flags, fs_name, MAX_PATH + 1);
+        fs_error = found_fs ? ERROR_SUCCESS : GetLastError();
+        if (found_fs && fs_name[0])
+            is_fs = 1;
+        else if (!found_fs && fs_error != ERROR_UNRECOGNIZED_VOLUME) {
+            /* An unavailable query is not evidence of an unformatted volume.
+             * Attempt the filesystem dismount and forbid promotion. */
+            is_fs = 1;
+            CLI_ERRO_LOG_STDERR(false, "%c: Could not determine filesystem before restoring volume protection (error %lu).",
+                                dev_letter, (unsigned long)fs_error);
+            ret = CHECK_FS_VOLUME_ERROR;
+        }
+    }
+    if (!lock_volume(dev_letter, is_fs)) {
+        CLI_ERRO_LOG_STDERR(false, "%c: Could not restore volume protection after filesystem check.", dev_letter);
+        ret = CHECK_FS_VOLUME_ERROR;
+    }
+
+out:
+    if (check_fs_console_end()) {
+        CLI_ERRO_LOG_STDERR(false, "Could not restore filesystem check cancellation and console state.");
+        if (ret != CHECK_FS_VOLUME_ERROR && ret != EXIT_TIMED_OUT &&
+            !(ret >= 128 && ret <= 255))
+            ret = -1;
+    }
+    if (check_fs_console_guard.cancel_signal) {
+        CLI_ERRO_LOG_STDERR(false, "Filesystem check %c: canceled by signal %d.",
+                            dev_letter, (int)check_fs_console_guard.cancel_signal);
+        /* Never turn cancellation into the full-sync fallback. */
+        exit(128 + check_fs_console_guard.cancel_signal);
+    }
 	
 	if (ret == -1) {
-		CLI_ERRO_LOG_STDERR(false, "could not be executed '%s'", cmd);
-	} else if (ret != 0 && ret != EXIT_TIMED_OUT) {
+		CLI_ERRO_LOG_STDERR(false, "could not be executed '%s'", argv[0]);
+    } else if (ret >= 128 && ret <= 255) {
+        CLI_ERRO_LOG_STDERR(false, "Filesystem check %c: terminated by signal %d.", dev_letter, ret - 128);
+	} else if (ret != 0 && ret != EXIT_TIMED_OUT && ret != CHECK_FS_VOLUME_ERROR) {
 		CLI_ERRO_LOG_STDERR(false, "%c: Filesystem has errors (%d)", dev_letter, ret);
 	}
 	
 	return ret;
 }
 #else // _LIN
-// BSR-1407
 enum filesyste_type {
 	FS_XFS = 1,
 	FS_EXT,
 	FS_BTRFS,
 };
 
-// BSR-747
 static int need_filesystem_recovery(char * dev_name)
 {
-	char cmd[256], buf[1024];
+	char buf[1024];
 	int ret = 0;
 	int fast_sync = 0;
 	FILE *fp;
@@ -1642,6 +2030,10 @@ static int need_filesystem_recovery(char * dev_name)
 	char  *n_dev_name, *ptr;
 	char fs_check_log[512];
 	char journal_check_log[512];
+	char probe_log[512];
+	size_t len;
+	char *probe_argv[] = { "blkid", "-p", "-u", "filesystem",
+		"-o", "value", "-s", "TYPE", dev_name, NULL };
 
 	// check fast sync settings
 	fp = fopen("/etc/bsr.d/.use_fast_sync", "r");
@@ -1654,36 +2046,13 @@ static int need_filesystem_recovery(char * dev_name)
 		if (ret == 1 && !fast_sync)
 			return 0;
 	} 
-	memset(cmd, 0, sizeof(cmd));	
-	sprintf(cmd, "blkid -o value -s TYPE %s", dev_name);
-
-	// get filesystem type
-	fp = popen(cmd, "r");
-	if (!fp) 
-		return 0;
-
-	memset(buf, 0, sizeof(buf));
-	if (!fgets(buf, sizeof(buf), fp)) {
-		pclose(fp);
-		// BSR-1267 if the file system does not exist, it forwards the error.
-		return 1;
-	}
-	pclose(fp);
-
-	if (!strncmp(buf, "xfs", 3))
-		type = FS_XFS;
-	else if (!strncmp(buf, "ext", 3))
-		type = FS_EXT;
-	else if(!strncmp(buf, "btrfs", 5))
-		type = FS_BTRFS;
-	else
-		return 0;
-
 	// convert dev_name for use in log file names
 	// ex) /dev/sdb1 -> _dev_sdb1
 	n_dev_name = calloc(strlen(dev_name) + 1, sizeof(char));
-	if (!n_dev_name)
-		return 0;
+	if (!n_dev_name) {
+		CLI_ERRO_LOG_STDERR(false, "Could not allocate filesystem check log name.");
+		return 1;
+	}
 
 	strcpy(n_dev_name, dev_name);
 	ptr = strchr(n_dev_name, '/');
@@ -1691,7 +2060,62 @@ static int need_filesystem_recovery(char * dev_name)
 		*ptr = '_';
 		ptr = strchr(ptr + 1, '/');
 	}
-	
+
+	/* internal metadata is a DRBD signature on the backing
+	 * device. Probe only filesystem signatures, without the blkid cache
+	 * or shell parsing, and keep probing within the shared check deadline. */
+	ret = snprintf(probe_log, sizeof(probe_log), "%s/blkid%s.log", lpath, n_dev_name);
+	if (ret < 0 || (size_t)ret >= sizeof(probe_log)) {
+		free(n_dev_name);
+		CLI_ERRO_LOG_STDERR(false, "Filesystem probe log path is too long.");
+		return 1;
+	}
+	remove(probe_log);
+	ret = run_check_fs(probe_argv, probe_log);
+	if (ret) {
+		free(n_dev_name);
+		CLI_ERRO_LOG_STDERR(false, "%s: filesystem probe failed (%d), output=%s",
+			dev_name, ret, probe_log);
+		return ret == EXIT_TIMED_OUT ? ret : 1;
+	}
+
+	fp = fopen(probe_log, "r");
+	if (!fp) {
+		free(n_dev_name);
+		CLI_ERRO_LOG_STDERR(false, "Could not read filesystem probe output %s", probe_log);
+		return 1;
+	}
+	len = fread(buf, 1, sizeof(buf) - 1, fp);
+	ret = ferror(fp) || fgetc(fp) != EOF;
+	fclose(fp);
+	/* Accept exactly one nonempty TYPE token; never accept a prefix,
+	 * multiple signatures, truncated output, or a successful empty probe. */
+	if (len && buf[len - 1] == '\n')
+		len--;
+	if (len && buf[len - 1] == '\r')
+		len--;
+	buf[len] = '\0';
+	if (ret || !len || strlen(buf) != len ||
+		strspn(buf, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != len ||
+		!strcmp(buf, "drbd")) {
+		free(n_dev_name);
+		CLI_ERRO_LOG_STDERR(false, "%s: invalid filesystem probe output, see %s",
+			dev_name, probe_log);
+		return 1;
+	}
+
+	if (!strcmp(buf, "xfs"))
+		type = FS_XFS;
+	else if (!strcmp(buf, "ext2") || !strcmp(buf, "ext3") || !strcmp(buf, "ext4"))
+		type = FS_EXT;
+	else if (!strcmp(buf, "btrfs"))
+		type = FS_BTRFS;
+	else {
+		/* Preserve full-sync fallback for valid unsupported filesystems. */
+		free(n_dev_name);
+		return 0;
+	}
+
 	memset(journal_check_log, 0, sizeof(journal_check_log));	
 	memset(fs_check_log, 0, sizeof(fs_check_log));
 
@@ -1705,7 +2129,6 @@ static int need_filesystem_recovery(char * dev_name)
 			snprintf(fs_check_log, sizeof(fs_check_log), "%s/fsck%s.log", lpath, n_dev_name);
 			break;
 		case FS_BTRFS:
-			// BSR-1407
 			snprintf(journal_check_log, sizeof(journal_check_log), "%s/btrfscheck%s.log", lpath, n_dev_name);
 			snprintf(fs_check_log, sizeof(fs_check_log), "%s/btrfsdumptree%s.log", lpath, n_dev_name);
 			break;
@@ -1735,7 +2158,6 @@ static int need_filesystem_recovery(char * dev_name)
 			argv[argc++] = "-l";
 			break;
 		case FS_BTRFS:
-			// BSR-1407
 			argv[argc++] = "btrfs";
 			argv[argc++] = "check";
 			argv[argc++] = "--readonly";
@@ -1748,6 +2170,8 @@ static int need_filesystem_recovery(char * dev_name)
 	argv[argc] = dev_name;
 	
 	ret = run_check_fs(argv, journal_check_log);
+	if (ret == EXIT_TIMED_OUT)
+		return ret;
 
 	if (ret != 0) {
 		if(type == FS_BTRFS && ret == 1) {
@@ -1783,7 +2207,7 @@ static int need_filesystem_recovery(char * dev_name)
 			}
 			break; 
 		case FS_EXT:
-			// BSR-821 for ext filesystems
+			// for ext filesystems
 			while (fgets(buf, sizeof(buf), fp)) {
 				// check filesystem features. if needs_recovery is set, journal recovery is required.
 				if (strstr(buf, "Filesystem features:") != NULL) {
@@ -1794,7 +2218,6 @@ static int need_filesystem_recovery(char * dev_name)
 			}
 			break;
 		case FS_BTRFS:
-			// BSR-1407
 			while (fgets(buf, sizeof(buf), fp)) {
 				if (strstr(buf, "error(s) found") != NULL) {
 					journal_recovery = true;
@@ -1822,11 +2245,12 @@ static int need_filesystem_recovery(char * dev_name)
 			argv[argc++] = "-n";
 			break; 
 		case FS_EXT:
-			argv[argc++] = "fsck";
+			/* Force a complete read-only scan even if EXT is marked clean. */
+			argv[argc++] = "e2fsck";
+			argv[argc++] = "-f";
 			argv[argc++] = "-n";
 			break;
 		case FS_BTRFS:
-			// BSR-1407
 			argv[argc++] = "btrfs";
 			argv[argc++] = "inspect-internal";
 			argv[argc++] = "dump-tree";
@@ -1837,19 +2261,23 @@ static int need_filesystem_recovery(char * dev_name)
 
 	argv[argc] = dev_name;
 	ret = run_check_fs(argv, fs_check_log);
+	if (ret == EXIT_TIMED_OUT)
+		return ret;
 
 	if (ret == -1 || ret == 127) {
 		CLI_ERRO_LOG_STDERR(false,
 			"could not be executed '%s'", argv[0] == NULL ? "unknow": argv[0]);
 	}
 	else if (ret != 0) {
-		// BSR-1566 if the dump-tree option is not available (ret == 1), run the btrfs-debug-tree command to check the btrfs filesystem.
+		// if the dump-tree option is not available (ret == 1), run the btrfs-debug-tree command to check the btrfs filesystem.
 		if(type == FS_BTRFS && ret == 1) {
 			memset(argv, 0, sizeof(argv));
 			argc = 0;
 			argv[argc++] = "btrfs-debug-tree";	
 			argv[argc] = dev_name;
 			ret = run_check_fs(argv, fs_check_log);
+			if (ret == EXIT_TIMED_OUT)
+				return ret;
 			if(!ret)
 				return ret;
 		}
@@ -1943,9 +2371,13 @@ static int _generic_config_cmd(struct bsr_cmd *cm, int argc, char **argv)
 				nla = nla_nest_start(smsg, cm->tla_id);
 			}
 			if (!field->ops->put(cm->ctx, field, smsg, optarg)) {
-				CLI_ERRO_LOG_STDERR(false, "Option --%s: invalid "
-					"argument '%s'\n",
-					field->name, optarg);
+				if (!strcmp(field->name, "userdata"))
+					CLI_ERRO_LOG_STDERR(false, "Option --%s: invalid argument\n",
+						field->name);
+				else
+					CLI_ERRO_LOG_STDERR(false, "Option --%s: invalid "
+						"argument '%s'\n",
+						field->name, optarg);
 				rv = OTHER_ERROR;
 				goto error;
 			}
@@ -1961,7 +2393,7 @@ static int _generic_config_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		}
 	}
 
-	// BSR-1387 prepare for the options.
+	// prepare for the options.
 	for (i = optind, ad = cm->bsr_args; ad && ad->name; i++) {
 		if (!strncmp(ad->name, "disable-ip-verify", 17)) {
 			disable_ip_verify = m_strtoll(argv[i], 1);
@@ -2024,13 +2456,13 @@ static int _generic_config_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		if (rv != SS_IN_TRANSIENT_STATE)
 			break;
 		
-		// BSR-1186 If an SS_IN_TRANSIENT_STATE occurs, wait up to 1 second and retry.
+		// If an SS_IN_TRANSIENT_STATE occurs, wait up to 1 second and retry.
 		/* Double the timeout, up to 1 seconds. */
 		if (retry_timeout.tv_nsec < 1000000000L) {
 			nanosleep(&retry_timeout, NULL);
 			retry_timeout.tv_nsec *= 2;
 		} else {
-			// BSR-1186 when waiting for 1 second using nanosleep(), an EINVAL error occurs, so sleep() is used.
+			// when waiting for 1 second using nanosleep(), an EINVAL error occurs, so sleep() is used.
 			sleep(1);
 		}
 	}
@@ -2111,10 +2543,10 @@ static void print_options(struct nlattr *attr, struct context_def *ctx, const ch
 		if (!nlattr)
 			continue;
 
-		// BSR-859 skip, output in another section
+		// skip, output in another section
 		// node-name is output in the _this_host section
 		// peer-node-name is output in the connection section
-		// BSR-1648 skip force for attach output
+		// skip force for attach output
 		if (!strcmp(field->name, "peer-node-name") ||
 		    !strcmp(field->name, "node-name") ||
 		    (!strcmp(field->name, "force") && ctx == &attach_cmd_ctx))
@@ -2146,6 +2578,35 @@ static void print_options(struct nlattr *attr, struct context_def *ctx, const ch
 		--indent;
 		printI("}\n");
 	}
+}
+
+static int print_userdata(struct nlattr *res_opts)
+{
+	struct nlattr *attr;
+	const char *value;
+	int len;
+
+	if (!res_opts)
+		return 0;
+	attr = nla_find_nested(res_opts, __nla_type(T_userdata));
+	if (!attr)
+		return 0;
+	value = (const char *)nla_data(attr);
+	len = nla_len(attr);
+	if (len < 1 || len > BSR_USERDATA_SIZE ||
+	    memchr(value, 0, len) != value + len - 1 ||
+	    !userdata_is_valid(value)) {
+		CLI_ERRO_LOG_STDERR(false, "Invalid runtime userdata payload!");
+		return -1;
+	}
+	if (*value) {
+		printI("userdata {\n");
+		++indent;
+		printI("%s\n", value);
+		--indent;
+		printI("}\n");
+	}
+	return 0;
 }
 
 struct choose_timeout_ctx {
@@ -2242,7 +2703,7 @@ static bool kernel_older_than(int version, int patchlevel, int sublevel)
 	char *rel;
 	int l;
 #ifdef _WIN_CLI_UPDATE
-	// DW-1210 Not required on Windows OS
+	// Not required on Windows OS
 	return true; 
 #endif
 	if (uname(&utsname) != 0)
@@ -2318,14 +2779,10 @@ static bool opt_poll;
 static bool opt_verbose;
 static bool opt_statistics;
 static bool opt_timestamps;
-// BSR-1124
 static bool opt_diff;
-// BSR-1125
 static bool opt_sync;
-// BSR-1127
 static int opt_interval;
 static int sync_evt_count;
-// BSR-1128
 static bool opt_json;
 
 static int generic_get(struct bsr_cmd *cm, int timeout_arg, void *u_ptr)
@@ -2417,7 +2874,7 @@ static int generic_get(struct bsr_cmd *cm, int timeout_arg, void *u_ptr)
 
 		received = genl_recv_msgs(bsr_sock, &iov, &desc, -1);
 
-		// BSR-699 fix potential segmentation fault
+		// fix potential segmentation fault
 		nlh = (struct nlmsghdr *)iov.iov_base;
 
 		if (received < 0) {
@@ -2652,7 +3109,6 @@ static int generic_get_cmd(struct bsr_cmd *cm, int argc, char **argv)
 			}
 			break;
 		case 'd':
-			// BSR-1124
 			if(!strcmp(cm->cmd, "events2")) {
 				opt_diff = true;
 			} else {
@@ -2693,11 +3149,10 @@ static int generic_get_cmd(struct bsr_cmd *cm, int argc, char **argv)
 			opt_verbose = true;
 			opt_statistics = true;
 			break;
-		// BSR-1125
 		case 'S':
 			opt_sync = true;
 			break;
-		// BSR-1127 set sync event output interval
+		// set sync event output interval
 		case 'i':
 			opt_interval = sync_evt_count = m_strtoll(optarg, 1);
 			if(BSR_INTERVAL_MIN > opt_interval ||
@@ -2723,7 +3178,6 @@ static int generic_get_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		case 'T':
 			opt_timestamps = true;
 			break;
-		// BSR-1128
 		case 'j':
 			opt_json = true;
 			break;
@@ -2866,23 +3320,57 @@ static void print_paths(struct connections_list *connection)
 		return;
 
 	nla_for_each_nested(nla, connection->path_list, tmp) {
-		int l = nla_len(nla);
+		struct nlattr *attr, *peer_addr = NULL, *ip_verify = NULL;
+		int remaining;
+		int applied = -1;
 
-		if (!address_str(address, nla_data(nla), l))
+		if (nla->nla_type != T_my_addr)
+			continue;
+
+		/* each local address starts a path in the flat list.
+		 * Collect its attributes before printing, including optional values
+		 * sent after the peer address. Older drivers omit the applied value.
+		 */
+		remaining = tmp;
+		for (attr = nla_next(nla, &remaining); nla_ok(attr, remaining);
+		     attr = nla_next(attr, &remaining)) {
+			if (attr->nla_type == T_my_addr)
+				break;
+			if (attr->nla_type == T_peer_addr)
+				peer_addr = attr;
+			else if (attr->nla_type == T_disable_ip_verify)
+				ip_verify = attr;
+		}
+		if (!peer_addr)
+			continue;
+		if (ip_verify && nla_len(ip_verify) == sizeof(__u32)) {
+			__u32 value = nla_get_u32(ip_verify);
+			if (value <= 1)
+				applied = (int)value;
+		}
+
+		if (!address_str(address, nla_data(nla), nla_len(nla)))
 			continue;
 		colon = strchr(address, ':');
 		if (colon)
 			*colon = ' ';
-		if (nla->nla_type == T_my_addr) {
-			printI("path {\n");
-			++indent;
-			printI("_this_host %s;\n", address);
-		}
-		if (nla->nla_type == T_peer_addr) {
+		printI("path {\n");
+		++indent;
+		printI("_this_host %s;\n", address);
+		if (address_str(address, nla_data(peer_addr), nla_len(peer_addr))) {
+			colon = strchr(address, ':');
+			if (colon)
+				*colon = ' ';
 			printI("_remote_host %s;\n", address);
-			--indent;
-			printI("}\n");
 		}
+		/* The path value is read-only when parsed by bsradm adjust. */
+		if (applied < 0)
+			printI("disable-ip-verification unknown;\n");
+		else if (applied || show_defaults)
+			printI("disable-ip-verification %s;\n",
+			       applied ? "yes" : "no");
+		--indent;
+		printI("}\n");
 	}
 }
 
@@ -2899,7 +3387,6 @@ static void show_connection(struct connections_list *connection, struct peer_dev
 	if (nla)
 		printI("_peer_node_name\t\"%s\";\n", (char *)nla_data(nla));
 
-	// BSR-1409
 	nla = nla_find_nested(connection->net_conf, __nla_type(T_peer_node_group));
 	if (nla)
 		printI("_peer_node_group\t\"%s\";\n", (char *)nla_data(nla));
@@ -2996,6 +3483,15 @@ static int show_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		++indent;
 
 		print_options(resource->res_opts, &resource_options_ctx, "options");
+		if (print_userdata(resource->res_opts)) {
+			--indent;
+			free_connections(connections);
+			free_devices(devices);
+			free_peer_devices(peer_devices);
+			free_resources(resources_list);
+			objname = old_objname;
+			return OTHER_ERROR;
+		}
 
 		printI("_this_host {\n");
 		++indent;
@@ -3004,12 +3500,10 @@ static int show_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		if (nla)
 			printI("node-id\t\t\t%d;\n", *(uint32_t *)nla_data(nla));
 
-		// BSR-859
 		nla = nla_find_nested(resource->node_opts, __nla_type(T_node_name));
 		if (nla)
 			printI("node-name\t\t\"%s\";\n", (char *)nla_data(nla));
 		
-		// BSR-1409
 		nla = nla_find_nested(resource->node_opts, __nla_type(T_group));
 		if (nla)
 			printI("group\t\t\"%s\";\n", (char *)nla_data(nla));
@@ -3017,7 +3511,6 @@ static int show_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		for (device = devices; device; device = device->next)
 			show_volume(device);
 
-		// BSR-718
 		print_options(resource->node_opts, &node_options_ctx, "options");
 
 		--indent;
@@ -3091,15 +3584,13 @@ void print_resource_statistics(int indent,
 		WRAP_PRINT_STR(indent, "write-ordering", "%s", write_ordering_str[wo]);
 	}
 
-	// DW-1925
 	WRAP_PRINT_INT(indent, "req-pending", U32,
 		(int)new->res_stat_req_write_cnt);
 }
 
-// BSR-1111
 char byte_unit[] = { 'K', 'M', 'G', 'T' };
 
-// BSR-1111 change to the maximum possible units.
+// change to the maximum possible units.
 int kbyte_convert_max_unit(uint64_t kb, double *kb_of_convert)
 {
 	int convert_unit = 0;
@@ -3129,7 +3620,6 @@ void print_device_statistics(int indent,
 		int convert_unit = 0;
 
 		if (opt_verbose) {
-			// BSR-1111
 			if (readability) {
 				convert_unit = kbyte_convert_max_unit((uint64_t)new->dev_size / 2, &kb_of_convert);
 				if (convert_unit)
@@ -3142,7 +3632,6 @@ void print_device_statistics(int indent,
 			}
 		}
 
-		// BSR-1111
 		if (readability) {
 			convert_unit = kbyte_convert_max_unit((uint64_t)new->dev_read / 2, &kb_of_convert);
 			if (convert_unit)
@@ -3384,7 +3873,6 @@ void print_peer_device_statistics(int indent,
 				  struct peer_device_statistics *new,
 					  int(*wrap_printf)(int, const char *, ...), bool readability, bool sync)
 {
-	// BSR-191
 	double db, dt, rt;
 	uint64_t sectors_to_go = 0;
 	double kb_of_convert;
@@ -3398,7 +3886,6 @@ void print_peer_device_statistics(int indent,
 			new->peer_dev_out_of_sync - new->peer_dev_resync_failed;
 
 	if (opt_statistics) {
-	// BSR-1111
 		if (readability) {
 			convert_unit = kbyte_convert_max_unit((uint64_t)new->peer_dev_received / 2, &kb_of_convert);
 			if (convert_unit)
@@ -3421,7 +3908,6 @@ void print_peer_device_statistics(int indent,
 	}
 
 	if (sync || opt_verbose || new->peer_dev_out_of_sync) {
-		// BSR-1111
 		if (readability) {
 			convert_unit = kbyte_convert_max_unit((uint64_t)new->peer_dev_out_of_sync / 2, &kb_of_convert);
 			if (convert_unit)
@@ -3445,11 +3931,10 @@ void print_peer_device_statistics(int indent,
 	if (!sync_details)
 		return;
 
-	// BSR-1125
 	if (!opt_statistics && !sync)
 		return;
 
-	// BSR-191 sync progress
+	// sync progress
 	db = (int64_t) new->peer_dev_rs_db_sectors;
 	dt = new->peer_dev_rs_dt_ms ?: 1;
 	if (opt_statistics) {
@@ -3462,7 +3947,6 @@ void print_peer_device_statistics(int indent,
 	WRAP_PRINT_STR(indent, "eta", "%lu:%02lu:%02lu",
 		(unsigned long)rt / 3600, ((unsigned long)rt % 3600) / 60, (unsigned long)rt % 60);
 	
-	// BSR-1125
 	if (sync) {
  		WRAP_PRINT_INT(indent, "done", "%.2f", (int)(10000 * (1 -
 			(double)sectors_to_go /
@@ -3527,12 +4011,11 @@ static void device_status(struct devices_list *device, bool single_device, bool 
 		wrap_printf(indent, " client:%s", intentional_diskless_str(&device->info));
 	}
 
-	// DW-1755 In the passthrough policy,
+	// In the passthrough policy,
 	 /* the disk status is kept up_to_date in the event of a primary failure,
 	 * so disk error information should be displayed seperately.
 	 */
 
-	// DW-1820
 	 /* Modified to print io-error on secondary. 
 	 * In secondary io-error, it is not UpToDate, so modify the condition.
 	 */
@@ -3709,10 +4192,9 @@ static void connection_status(struct connections_list *connection,
 			    cstate_color_start(cstate),
 			    bsr_conn_str(cstate),
 			    cstate_color_stop(cstate));
-		// BSR-892
 		if (connection->info.conn_last_error) {
 			int err = connection->info.conn_last_error;
-			// BSR-1140 sync-target-primary error output to status when disconnect or standalone
+			// sync-target-primary error output to status when disconnect or standalone
 			if ((err != C_SYNC_TARGET_PRIMARY) || (connection->info.conn_connection_state <= C_DISCONNECTING)) {
 				wrap_printf(6, " error:%s%s%s",
 					cerror_color_start(err),
@@ -3766,7 +4248,6 @@ static int status_cmd(struct bsr_cmd *cm, int argc, char **argv)
 	};
 	bool found = false;
 	bool json = false;
-	// BSR-1111
 	bool readability = false;
 	int c;
 
@@ -3792,7 +4273,6 @@ static int status_cmd(struct bsr_cmd *cm, int argc, char **argv)
 		case 'j':
 			json = true;
 			break;
-			// BSR-1111
 		case 'r':
 			readability = true;
 			break;
@@ -3972,7 +4452,6 @@ static char *af_to_str(int af)
 	else return "unknown";
 }
 
-// BSR-1018
 #ifdef _WIN
 static void convert_scopeid_to_alias(char *address)
 {
@@ -4050,7 +4529,7 @@ static char *address_str(char *buffer, void* address, int addr_len)
 		getnameinfo(&a.addr, addr_len, buf2, sizeof(buf2),
 			NULL, 0, NI_NUMERICHOST|NI_NUMERICSERV);
 #ifdef _WIN
-		// BSR-1018 show by converting to scopeid interface alias
+		// show by converting to scopeid interface alias
 		convert_scopeid_to_alias(buf2);
 #endif
 		
@@ -4087,7 +4566,7 @@ static int remember_resource(struct bsr_cmd *cmd, struct genl_info *info, void *
 		if (res_opts) {
 			int size;
 
-			// DW-2072 make sure that it is smaller than the NLA_HDRLEN
+			// make sure that it is smaller than the NLA_HDRLEN
 			if (res_opts->nla_len <= NLA_HDRLEN) {
 				CLI_ERRO_LOG(false, true, "make sure that it is smaller than the NLA_HDRLEN(20)");
 				exit(20);
@@ -4099,7 +4578,6 @@ static int remember_resource(struct bsr_cmd *cmd, struct genl_info *info, void *
 			memcpy(r->res_opts, res_opts, size);
 		}
 
-		// BSR-718
 		if (node_opts) {
 			int size;
 
@@ -4221,7 +4699,7 @@ static int remember_device(struct bsr_cmd *cm, struct genl_info *info, void *u_p
 		if (disk_conf_nl) {
 			int size;
 
-			// DW-2072 make sure that it is smaller than the NLA_HDRLEN
+			// make sure that it is smaller than the NLA_HDRLEN
 			if (disk_conf_nl->nla_len <= NLA_HDRLEN) {
 				CLI_ERRO_LOG(false, true, "make sure that it is smaller than the NLA_HDRLEN(20)");
 				exit(20);
@@ -4310,7 +4788,7 @@ static int remember_connection(struct bsr_cmd *cmd, struct genl_info *info, void
 		if (net_conf) {
 			int size;
 
-			// DW-2072 make sure that it is smaller than the NLA_HDRLEN
+			// make sure that it is smaller than the NLA_HDRLEN
 			if (net_conf->nla_len <= NLA_HDRLEN) {
 				CLI_ERRO_LOG(false, true, "make sure that it is smaller than the NLA_HDRLEN(20)");
 				exit(20);
@@ -4430,7 +4908,7 @@ static int remember_peer_device(struct bsr_cmd *cmd, struct genl_info *info, voi
 		if (peer_device_conf) {
 			int size;
 
-			// DW-2072 make sure that it is smaller than the NLA_HDRLEN
+			// make sure that it is smaller than the NLA_HDRLEN
 			if (peer_device_conf->nla_len <= NLA_HDRLEN) {
 				CLI_ERRO_LOG(false, true, "make sure that it is smaller than the NLA_HDRLEN(20)");
 				exit(20);
@@ -4560,10 +5038,9 @@ static int check_resize_cmd(struct bsr_cmd *cm, int argc, char **argv)
 	return ret;
 }
 
-// BSR-823
 static int check_fs_cmd(struct bsr_cmd *cm, int argc, char **argv)
 {
-	// BSR-747 check for filesystem errors before initial synchronization
+	// check for filesystem errors before initial synchronization
 	struct devices_list *devices, *device;
 	int need_recovery = 0;
 	int ret = 0;
@@ -4578,7 +5055,7 @@ static int check_fs_cmd(struct bsr_cmd *cm, int argc, char **argv)
 
 		peer_devices = list_peer_devices(device->ctx.ctx_resource_name);
 		for (peer_device = peer_devices; peer_device; peer_device = peer_device->next) {
-			// BSR-830 fix not to check filesystem if Inconsistent/SyncTarget state
+			// fix not to check filesystem if Inconsistent/SyncTarget state
 			if (device->ctx.ctx_volume == peer_device->ctx.ctx_volume
 				&& peer_device->info.peer_repl_state > L_ESTABLISHED)
 				goto out;
@@ -4595,9 +5072,12 @@ out:
 	free_devices(devices);
 	free_peer_devices(peer_devices);
 
-#ifdef _WIN
 	if (need_recovery == EXIT_TIMED_OUT)
 		exit(EXIT_TIMED_OUT);
+#ifdef _WIN
+    if (need_recovery == CHECK_FS_VOLUME_ERROR ||
+        (need_recovery >= 128 && need_recovery <= 255))
+        exit(need_recovery);
 #endif
 
 	if (need_recovery) {
@@ -4766,7 +5246,6 @@ static int event_key(char *key, int size, const char *name, unsigned minor,
 	return pos;
 }
 
-// BSR-1128
 static void print_event_key_json(unsigned minor, struct bsr_cfg_context *ctx)
 {
 	char addr[ADDRESS_STR_MAX];
@@ -4856,13 +5335,9 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		[NOTIFY_DESTROY] = "destroy",
 		[NOTIFY_CALL] = "call",
 		[NOTIFY_RESPONSE] = "response",
-		// DW-1755
 		[NOTIFY_ERROR] = "notify",
-		// BSR-734
 		[NOTIFY_DETECT] = "detect",
-		// BSR-1125
 		[NOTIFY_SYNC] = "sync",
-		// BSR-1470
 		[NOTIFY_OOS] = "change"
 	};
 	static char *object_name[] = {
@@ -4873,13 +5348,10 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		[BSR_HELPER] = "helper",
 		[BSR_PATH_STATE] = "path",
 		[BSR_IO_ERROR] = "io-error",
-		// BSR-676
 		[BSR_UPDATED_GI_UUID] = "gi-uuid",
 		[BSR_UPDATED_GI_DEVICE_MDF_FLAG] = "gi-device-mdf-flag",
 		[BSR_UPDATED_GI_PEER_DEVICE_MDF_FLAG] = "gi-peer-device-mdf-flag",
-		// BSR-734
 		[BSR_SPLIT_BRAIN] = "split-brain",
-		// BSR-859
 		[BSR_NODE_INFO] = "node",
 		[BSR_PEER_NODE_INFO] = "peer-node"
 	};
@@ -4917,13 +5389,12 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 	if (opt_now && action != NOTIFY_EXISTS)
 		return 0;
 
-	// BSR-1125 NOTIFY_SYNC output only when --sync option is used
+	// NOTIFY_SYNC output only when --sync option is used
 	if (action == NOTIFY_SYNC) {
 		if (!opt_sync) {
 			last_seq = info->nlhdr->nlmsg_seq;
 			return 0;
 		}
-		// BSR-1127
 		if (opt_interval) {
 			sync_evt_count++;
 			if (sync_evt_count >= opt_interval)
@@ -4993,7 +5464,7 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 
 		size = event_key(NULL, 0, name, dh->minor, &ctx);
 		if (size < 0 ||
-			// DW-2072 add event_key() maximum(EVENT_KEY_MAX == 8192) value comparison condition
+			// add event_key() maximum(EVENT_KEY_MAX == 8192) value comparison condition
 			size > EVENT_KEY_MAX)
 			goto fail;
 		key = malloc(size + 1);
@@ -5011,7 +5482,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 	if (opt_json)
 		printf("\"");
 
-	// DW-1755
 	if (info->genlhdr->cmd == BSR_IO_ERROR) {
 		if (opt_json) {
 			PRINT_JSON_STR("object", "%s%s%s", io_error_color_start(), 
@@ -5048,7 +5518,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			old = update_info(&key, &new, sizeof(new));
 
 			if (!old || new.i.res_role != old->i.res_role) {
-				// BSR-1124
 				if (opt_diff && (action != NOTIFY_EXISTS)) {
 					DIFF_COLOR(old, "role",
 						ROLE_COLOR_STRING(old->i.res_role, 1),
@@ -5063,7 +5532,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			    new.i.res_susp_nod != old->i.res_susp_nod ||
 			    new.i.res_susp_fen != old->i.res_susp_fen ||
 			    new.i.res_susp_quorum != old->i.res_susp_quorum) {
-				// BSR-1124
 				if (opt_diff && (action != NOTIFY_EXISTS)) {
 					if (opt_json) {
 						printf(",\"suspended\":\"%s", old ? susp_str(&old->i) : UNKNOWN_STRING);
@@ -5106,7 +5574,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			old = update_info(&key, &new, sizeof(new));
 			if (!old || new.i.dev_disk_state != old->i.dev_disk_state) {
 				bool intentional = new.i.is_intentional_diskless == 1;
-				// BSR-1124
 				if (opt_diff && (action != NOTIFY_EXISTS)) {
 					bool old_intentional = 0;
 					if (old)
@@ -5148,7 +5615,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			old = update_info(&key, &new, sizeof(new));
 			if (!old ||
 				new.i.conn_connection_state != old->i.conn_connection_state) {
-				// BSR-1124
 				if (opt_diff && (action != NOTIFY_EXISTS)) {
 					DIFF_COLOR(old, "connection",
 						CONN_COLOR_STRING(old->i.conn_connection_state),
@@ -5157,9 +5623,8 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 					PRINT_EVT_STR("connection", "%s%s%s",
 						CONN_COLOR_STRING(new.i.conn_connection_state));
 				}
-				// BSR-892
 				if (new.i.conn_last_error) {
-					// BSR-1140 connection error output to events when disconnect or standalone
+					// connection error output to events when disconnect or standalone
 					if (new.i.conn_connection_state <= C_DISCONNECTING) {
 						PRINT_EVT_STR("error", "%s%s%s", 
 						CONN_ERROR_COLOR_STRING(new.i.conn_last_error));
@@ -5168,7 +5633,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			}
 			if (!old ||
 			    new.i.conn_role != old->i.conn_role) {
-				// BSR-1124
 				if (opt_diff && (action != NOTIFY_EXISTS)) {
 					DIFF_COLOR(old, "role",
 						ROLE_COLOR_STRING(old->i.conn_role, 0),
@@ -5206,10 +5670,8 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			}
 			old = update_info(&key, &new, sizeof(new));
 			if (action != NOTIFY_SYNC &&
-				// BSR-1470
 				action != NOTIFY_OOS) {
 				if (!old || new.i.peer_repl_state != old->i.peer_repl_state) {
-					// BSR-1124
 					if (opt_diff && (action != NOTIFY_EXISTS)) {
 						DIFF_COLOR(old, "replication",
 								REPL_COLOR_STRING(old->i.peer_repl_state),
@@ -5221,7 +5683,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 				}
 				if (!old || new.i.peer_disk_state != old->i.peer_disk_state) {
 					bool intentional = new.i.peer_is_intentional_diskless == 1;
-					// BSR-1124
 					if (opt_diff && (action != NOTIFY_EXISTS)) {
 						bool old_intentional = 0;
 						if (old)
@@ -5240,7 +5701,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 					new.i.peer_resync_susp_user != old->i.peer_resync_susp_user ||
 					new.i.peer_resync_susp_peer != old->i.peer_resync_susp_peer ||
 					new.i.peer_resync_susp_dependency != old->i.peer_resync_susp_dependency) {
-					// BSR-1124
 					if (opt_diff && (action != NOTIFY_EXISTS)) {
 						if (opt_json) {
 							printf(",\"resync-suspended\":\"%s", old ? resync_susp_str(&old->i) : UNKNOWN_STRING);
@@ -5256,7 +5716,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 
 				}
 			}
-			// BSR-1125
 			if (opt_statistics || opt_sync) {
 				if (peer_device_statistics_from_attrs(&new.s, info)) {
 					dbg(1, "peer device statistics missing\n");
@@ -5282,7 +5741,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 			}
 			old = update_info(&key, &new, sizeof(new));
 			if (!old || old->path_established != new.path_established) {
-				// BSR-1124
 				if (opt_diff && (action != NOTIFY_EXISTS)) {
 					char *old_established = UNKNOWN_STRING;
 					if (action == NOTIFY_CHANGE)
@@ -5314,7 +5772,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		}
 	}
 		break;
-	// DW-1755
 	case BSR_IO_ERROR: 
 	{
 		struct bsr_io_error_info io_error = { 0, };
@@ -5346,7 +5803,7 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		}
 	}
 		break;
-	// BSR-676 UUID information is output.
+	// UUID information is output.
 	case BSR_UPDATED_GI_UUID:
 	{
 		struct bsr_updated_gi_uuid_info gi = { 0, };
@@ -5358,7 +5815,7 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		}
 		break;
 	}
-	// BSR-676 device mdf flag information is output.
+	// device mdf flag information is output.
 	case BSR_UPDATED_GI_DEVICE_MDF_FLAG:
 	{
 		struct bsr_updated_gi_device_mdf_flag_info gi = { 0, };
@@ -5373,7 +5830,7 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		}
 		break;
 	}
-	// BSR-676 peer_device mdf flag information is output.
+	// peer_device mdf flag information is output.
 	case BSR_UPDATED_GI_PEER_DEVICE_MDF_FLAG:
 	{
 		struct bsr_updated_gi_peer_device_mdf_flag_info gi = { 0, };
@@ -5385,7 +5842,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		}
 		break;
 	}
-	// BSR-734
 	case BSR_SPLIT_BRAIN:
 	{
 		struct bsr_split_brain_info sb_info;
@@ -5395,7 +5851,6 @@ static int print_notifications(struct bsr_cmd *cm, struct genl_info *info, void 
 		break;
 	}
 
-	// BSR-859
 	case BSR_NODE_INFO:
 	case BSR_PEER_NODE_INFO:
 	{
@@ -5716,7 +6171,7 @@ static int modprobe_bsr(void)
 
 	ret = stat("/proc/bsr", &sb);
 	if (ret && errno == ENOENT) {
-		// BSR-1089 BSR-1097 if modprobe provides the --allow-unsupported option, use it.
+		// if modprobe provides the --allow-unsupported option, use it.
 		ret = system("/sbin/modprobe --dry-run --allow-unsupported bsr > /dev/null 2>&1");
 		if (ret == 0)
 			ret = system("/sbin/modprobe --allow-unsupported bsr");
@@ -5782,7 +6237,6 @@ static void maybe_exec_legacy_bsrsetup(char **argv)
 }
 
 extern char* lprogram;
-// BSR-614
 extern int llevel;
 
 int main(int argc, char **argv)
@@ -5794,9 +6248,8 @@ int main(int argc, char **argv)
 	int longindex, first_optind;
 
 	lprogram = progname = basename(argv[0]);
-	// BSR-1112
 	bsr_log_path();
-	// BSR-1031 set execution_log, output on error
+	// set execution_log, output on error
 	set_exec_log(argc, argv);
 
 	if (chdir("/")) {
@@ -5806,7 +6259,7 @@ int main(int argc, char **argv)
 	}
 
 #ifdef _WIN
-	// BSR-1182 returns an error if it has not been rebooted after installation.
+	// returns an error if it has not been rebooted after installation.
 	if (!is_reboot_after_installation()) {
 		CLI_ERRO_LOG_PEEROR(false, "The reboot did not proceed after the new installation. Please proceed with the reboot first.");
 		return -112;
@@ -5869,7 +6322,6 @@ int main(int argc, char **argv)
 		print_usage_and_exit("invalid command");
 
 	lcmd = (char *)cmd->cmd;
-	// BSR-1031
 	lstatus = cmd->is_status_cmd ? 1 : 0;
 	// execution_log output
 	bsr_exec_log();
@@ -5885,8 +6337,13 @@ int main(int argc, char **argv)
 		c = getopt_long(argc, argv, opts, options, &longindex);
 		if (c == -1)
 			break;
-		if (c == '?' || c == ':')
-			print_usage_and_exit(NULL);
+        if (c == '?' || c == ':')
+            print_usage_and_exit(NULL);
+        if (cmd->function == check_fs_cmd && c == 't' &&
+            !parse_check_fs_timeout(optarg, &check_fs_timeout)) {
+            CLI_ERRO_LOG_STDERR(false, "--timeout requires an integer from 0 to %u seconds (0: unlimited).", CHECK_FS_TIMEOUT_MAX);
+            return 20;
+        }
 	}
 	/* All non-option arguments now are in argv[optind .. argc - 1]. */
 	first_optind = optind;

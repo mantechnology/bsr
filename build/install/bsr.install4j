@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <install4j version="9.0.7" transformSequenceNumber="9">
-  <directoryPresets config="I:/bsr/build/windows" />
   <application name="${compiler:productName}" applicationId="6255-7678-9668-1745" mediaDir="${compiler:target}" shortName="${compiler:shartName}" publisher="Mantech Solution Inc." publisherWeb="http://www.mantech.co.kr" version="${compiler:productVersion}" macVolumeId="ffc0a97626f7bb0c" javaMinVersion="1.8" jdkMode="runtimeJre">
     <languages>
       <principalLanguage id="en" customLocalizationFile="bsr_install_messages_en.utf8" />
@@ -38,6 +37,8 @@
       <root id="2574" fileset="2573" />
     </roots>
     <mountPoints>
+      <mountPoint id="2964" location="licenses" />
+      <mountPoint id="2965" location="licenses/sources" />
       <mountPoint id="865" location="bin" />
       <mountPoint id="866" location="etc" />
       <mountPoint id="2061" location="log" />
@@ -53,11 +54,36 @@
       <mountPoint id="2576" root="2574" />
     </mountPoints>
     <entries>
-      <dirEntry mountPoint="865" file="../windows/bin" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../THIRD_PARTY_NOTICES.md" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/COPYING.NEWLIB" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/CYGWIN_LICENSE" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/GPL-3.0.txt" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/Info-ZIP.txt" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/LGPL-2.0.txt" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/LGPL-2.1.txt" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2964" file="../../licenses/LGPL-3.0.txt" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2965" file="../../licenses/sources/SHA256SUMS" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2965" file="../../licenses/sources/cygwin-2.10.0-1-src.tar.xz" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2965" file="../../licenses/sources/gettext-0.19.8.1-2-src.tar.xz" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="2965" file="../../licenses/sources/libiconv-1.14-3-src.tar.xz" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/bsrInstall.bat" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/bsrsupport.cmd" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/bsrUninstall.bat" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/bsrwatch.bat" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/cygiconv-2.dll" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/cygintl-8.dll" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/cygwin1.dll" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/delayedack.bat" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/rc.bat" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="865" file="../windows/bin/compareHash.bat" overwriteMode="1" overrideOverwriteMode="true" />
       <dirEntry mountPoint="866" file="../windows/etc" />
       <dirEntry mountPoint="2829" file="../windows/support" />
       <dirEntry mountPoint="867" file="../windows/x86/bin" overwriteMode="1" overrideOverwriteMode="true" />
-      <dirEntry mountPoint="868" file="../windows/x64/bin" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="868" file="../windows/x64/bin/bsr.exe" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="868" file="../windows/x64/bin/bsr.hash" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="868" file="../windows/x64/bin/bsradm.exe" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="868" file="../windows/x64/bin/bsrsetup.exe" overwriteMode="1" overrideOverwriteMode="true" />
+      <fileEntry mountPoint="868" file="../windows/x64/bin/bsrmeta.exe" overwriteMode="1" overrideOverwriteMode="true" />
       <dirEntry mountPoint="626" file="../windows/x86/Win8Release" overwriteMode="1" overrideOverwriteMode="true" subDirectory="Win8" />
       <dirEntry mountPoint="562" file="../windows/x64/Win8Release" overwriteMode="1" overrideOverwriteMode="true" subDirectory="Win8" />
       <dirEntry mountPoint="1500" file="../windows/x86/Win8.1Release" overwriteMode="1" overrideOverwriteMode="true" subDirectory="Win8.1Release" />
@@ -72,6 +98,9 @@
     <launcher name="engine uninstall" id="119" external="true" excludeFromMenu="true" externalFile="bin\bsrUninstall.bat" />
   </launchers>
   <installerGui>
+    <customCode>
+      <resource location="./x64/Release/bsrDriverSetup.exe" />
+    </customCode>
     <applications>
       <application id="installer" beanClass="com.install4j.runtime.beans.applications.InstallerApplication" actionElevationType="elevated" launchInNewProcess="false">
         <serializedBean>
@@ -350,21 +379,30 @@ return true;</property>
 
 return false;</condition>
               </action>
-              <action name="Uninstall previous bsrvflt engine" id="2937" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:FailedToEngineUninstallForUpdate}">
+              <action name="Uninstall previous bsrvflt engine" id="2937" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:FailedToEngineUninstallForUpdate}">
                 <serializedBean>
-                  <property name="arguments" type="array" elementType="string" length="2">
-                    <element index="0">/driver_uninstall</element>
-                    <element index="1">${installer:sys.installationDir}\bin\bsrvflt.inf</element>
-                  </property>
-                  <property name="executable">
-                    <object class="java.io.File">
-                      <string>bin/bsrcon.exe</string>
-                    </object>
-                  </property>
-                  <property name="wait" type="boolean" value="true" />
-                  <property name="workingDirectory">
-                    <object class="java.io.File">
-                      <string>bin</string>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">java.io.File helper = new java.io.File(context.getResourceDirectory(), "bsrDriverSetup.exe");
+java.io.File inf = new java.io.File(context.getInstallationDirectory(), "bin/bsrvflt.inf");
+Process p = new ProcessBuilder(helper.getAbsolutePath(), "uninstall", inf.getAbsolutePath())
+    .directory(inf.getParentFile()).redirectErrorStream(true).start();
+try (java.io.BufferedReader log = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+    String line;
+    while ((line = log.readLine()) != null) {
+        Util.logInfo(context, line);
+    }
+}
+int result = p.waitFor();
+Util.logInfo(context, "uninstall bsrvflt.inf returned " + result);
+if (result == 3010) {
+    context.setVariable("bsr.driverRebootRequired", Boolean.TRUE);
+    if (!context.isUnattended() &amp;&amp; !context.isRebootRequired()) {
+        context.triggerReboot(true);
+    }
+    return true;
+}
+return result == 0;</property>
                     </object>
                   </property>
                 </serializedBean>
@@ -567,6 +605,64 @@ return false;
                   <property name="valueName" type="string">bsr</property>
                 </serializedBean>
                 <condition>!context.isUpdateInstallation()</condition>
+              </action>
+              <action name="Stop the previous statistics collector" id="2962" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:CloseLegacyTools}">
+                <serializedBean>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">// Stop the registered collector without launching an old executable as administrator.
+java.nio.file.Path root = context.getInstallationDirectory().toPath().toRealPath();
+java.nio.file.Path bin = root.resolve("bin");
+if (java.nio.file.Files.notExists(bin)) {
+    return true;
+}
+if (!bin.equals(bin.toRealPath())) {
+    return false;
+}
+String consolePath = bin.resolve("bsrcon.exe").toString();
+String path = bin.resolve("bsrmon.exe").toString();
+if (!new File(path).exists() &amp;&amp; !new File(consolePath).exists()) {
+    return true;
+}
+String key = "SYSTEM\\CurrentControlSet\\Services\\bsrvflt";
+Object pid = WinRegistry.getValue(RegistryRoot.HKEY_LOCAL_MACHINE, key, "bsrmon_pid");
+boolean requested = false;
+long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+while (true) {
+    boolean running = false;
+    for (WinProcesses.Info process : WinProcesses.getRunningProcesses()) {
+        if (consolePath.equalsIgnoreCase(process.getModuleName())) {
+            Util.logInfo(context, "Close the legacy console before upgrading.");
+            return false;
+        }
+        if (!path.equalsIgnoreCase(process.getModuleName())) {
+            continue;
+        }
+        if (!Integer.toString(process.getProcessId()).equals(String.valueOf(pid))) {
+            Util.logInfo(context, "Close the running legacy tool before upgrading.");
+            return false;
+        }
+        running = true;
+    }
+    if (!running) {
+        return true;
+    }
+    if (!requested) {
+        if (!WinRegistry.setValue(RegistryRoot.HKEY_LOCAL_MACHINE, key, "bsrmon_stop_signal", 1)) {
+            return false;
+        }
+        Util.logInfo(context, "Requested legacy collector shutdown.");
+        requested = true;
+    }
+    if (System.nanoTime() &gt;= deadline) {
+        return false;
+    }
+    Thread.sleep(500);
+}</property>
+                    </object>
+                  </property>
+                </serializedBean>
+                <condition>context.isUpdateInstallation()</condition>
               </action>
               <action name="[UpdateInstallation] Delete rc.bat" id="2350" beanClass="com.install4j.runtime.beans.actions.files.DeleteFileAction" actionElevationType="elevated">
                 <serializedBean>
@@ -1029,43 +1125,63 @@ return true;</property>
                   </property>
                 </serializedBean>
               </action>
-              <action name="Install bsrfsflt" id="1841" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:FailedToInstallfsfltEngine}">
+              <action name="Install bsrfsflt" id="1841" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:FailedToInstallfsfltEngine}">
                 <serializedBean>
-                  <property name="arguments" type="array" elementType="string" length="2">
-                    <element index="0">/driver_install</element>
-                    <element index="1">${installer:sys.installationDir}\bin\bsrfsflt.inf</element>
-                  </property>
-                  <property name="executable">
-                    <object class="java.io.File">
-                      <string>bin/bsrcon.exe</string>
-                    </object>
-                  </property>
-                  <property name="workingDirectory">
-                    <object class="java.io.File">
-                      <string>bin</string>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">java.io.File helper = new java.io.File(context.getResourceDirectory(), "bsrDriverSetup.exe");
+java.io.File inf = new java.io.File(context.getInstallationDirectory(), "bin/bsrfsflt.inf");
+Process p = new ProcessBuilder(helper.getAbsolutePath(), "install", inf.getAbsolutePath())
+    .directory(inf.getParentFile()).redirectErrorStream(true).start();
+try (java.io.BufferedReader log = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+    String line;
+    while ((line = log.readLine()) != null) {
+        Util.logInfo(context, line);
+    }
+}
+int result = p.waitFor();
+Util.logInfo(context, "install bsrfsflt.inf returned " + result);
+if (result == 3010) {
+    context.setVariable("bsr.driverRebootRequired", Boolean.TRUE);
+    if (!context.isUnattended() &amp;&amp; !context.isRebootRequired()) {
+        context.triggerReboot(true);
+    }
+    return true;
+}
+return result == 0;</property>
                     </object>
                   </property>
                 </serializedBean>
               </action>
-              <action name="Install bsrvflt" id="2926" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="askRetryQuit" errorMessage="${i18n:FailedToInstallvfltEngine}">
+              <action name="Install bsrvflt" id="2926" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="askRetryQuit" errorMessage="${i18n:FailedToInstallvfltEngine}">
                 <serializedBean>
-                  <property name="arguments" type="array" elementType="string" length="2">
-                    <element index="0">/driver_install</element>
-                    <element index="1">${installer:sys.installationDir}\bin\bsrvflt.inf</element>
-                  </property>
-                  <property name="executable">
-                    <object class="java.io.File">
-                      <string>bin/bsrcon.exe</string>
-                    </object>
-                  </property>
-                  <property name="workingDirectory">
-                    <object class="java.io.File">
-                      <string>bin</string>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">java.io.File helper = new java.io.File(context.getResourceDirectory(), "bsrDriverSetup.exe");
+java.io.File inf = new java.io.File(context.getInstallationDirectory(), "bin/bsrvflt.inf");
+Process p = new ProcessBuilder(helper.getAbsolutePath(), "install", inf.getAbsolutePath())
+    .directory(inf.getParentFile()).redirectErrorStream(true).start();
+try (java.io.BufferedReader log = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+    String line;
+    while ((line = log.readLine()) != null) {
+        Util.logInfo(context, line);
+    }
+}
+int result = p.waitFor();
+Util.logInfo(context, "install bsrvflt.inf returned " + result);
+if (result == 3010) {
+    context.setVariable("bsr.driverRebootRequired", Boolean.TRUE);
+    if (!context.isUnattended() &amp;&amp; !context.isRebootRequired()) {
+        context.triggerReboot(true);
+    }
+    return true;
+}
+return result == 0;</property>
                     </object>
                   </property>
                 </serializedBean>
               </action>
-              <action name="Compare setup bsrfsflt driver hash" id="2928" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" errorMessage="${i18n:NotMatchfsfltEngineHash}">
+              <action name="Compare setup bsrfsflt driver hash" id="2928" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:NotMatchfsfltEngineHash}">
                 <serializedBean>
                   <property name="arguments" type="array" elementType="string" length="2">
                     <element index="0">${installer:sys.installationDir}\bin\bsrfsflt.hash</element>
@@ -1084,7 +1200,7 @@ return true;</property>
                   </property>
                 </serializedBean>
               </action>
-              <action name="Compare setup bsrvflt hash" id="2927" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" errorMessage="${i18n:NotMatchvfltEngineHash}">
+              <action name="Compare setup bsrvflt hash" id="2927" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:NotMatchvfltEngineHash}">
                 <serializedBean>
                   <property name="arguments" type="array" elementType="string" length="2">
                     <element index="0">${installer:sys.installationDir}\bin\bsrvflt.hash</element>
@@ -1125,6 +1241,39 @@ return true;
                     </object>
                   </property>
                 </serializedBean>
+              </action>
+              <action name="Remove obsolete utilities" id="2963" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="quit" errorMessage="${i18n:RemoveLegacyTools}">
+                <serializedBean>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">// Remove only obsolete package files after the new driver hashes have been verified.
+java.nio.file.Path root = context.getInstallationDirectory().toPath().toRealPath();
+java.nio.file.Path bin = root.resolve("bin");
+if (!bin.equals(bin.toRealPath())) {
+    return false;
+}
+String[] files = {"bsrcon.exe", "bsrmon.exe", "bsrcon.hash", "bsrmon.hash"};
+for (String name : files) {
+    java.nio.file.Path file = bin.resolve(name);
+    if (java.nio.file.Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        continue;
+    }
+    if (!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        return false;
+    }
+    try {
+        java.nio.file.Files.delete(file);
+        Util.logInfo(context, "Removed obsolete file " + name);
+    } catch (java.io.IOException e) {
+        Util.logInfo(context, "Could not remove " + name + " (" + e.getMessage() + ")");
+        return false;
+    }
+}
+return true;</property>
+                    </object>
+                  </property>
+                </serializedBean>
+                <condition>context.isUpdateInstallation()</condition>
               </action>
               <action name="Remove reboot after auto run" id="2947" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" rollbackBarrierExitCode="0" errorMessage="${i18n:FailedToRemoveAutoRun}">
                 <serializedBean>
@@ -1299,40 +1448,58 @@ return true;</property>
                   </property>
                 </serializedBean>
               </action>
-              <action name="Uninstall bsrfsflt engine" id="2925" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="askRetryQuit" errorMessage="${i18n:FailedToUninstallfsfltEngineForUninstall}">
+              <action name="Uninstall bsrfsflt engine" id="2925" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="askRetryQuit" errorMessage="${i18n:FailedToUninstallfsfltEngineForUninstall}">
                 <serializedBean>
-                  <property name="arguments" type="array" elementType="string" length="2">
-                    <element index="0">/driver_uninstall</element>
-                    <element index="1">${installer:sys.installationDir}\bin\bsrfsflt.inf</element>
-                  </property>
-                  <property name="executable">
-                    <object class="java.io.File">
-                      <string>bin/bsrcon.exe</string>
-                    </object>
-                  </property>
-                  <property name="wait" type="boolean" value="true" />
-                  <property name="workingDirectory">
-                    <object class="java.io.File">
-                      <string>bin</string>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">java.io.File helper = new java.io.File(context.getResourceDirectory(), "bsrDriverSetup.exe");
+java.io.File inf = new java.io.File(context.getInstallationDirectory(), "bin/bsrfsflt.inf");
+Process p = new ProcessBuilder(helper.getAbsolutePath(), "uninstall", inf.getAbsolutePath())
+    .directory(inf.getParentFile()).redirectErrorStream(true).start();
+try (java.io.BufferedReader log = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+    String line;
+    while ((line = log.readLine()) != null) {
+        Util.logInfo(context, line);
+    }
+}
+int result = p.waitFor();
+Util.logInfo(context, "uninstall bsrfsflt.inf returned " + result);
+if (result == 3010) {
+    context.setVariable("bsr.driverRebootRequired", Boolean.TRUE);
+    if (!context.isUnattended() &amp;&amp; !context.isRebootRequired()) {
+        context.triggerReboot(true);
+    }
+    return true;
+}
+return result == 0;</property>
                     </object>
                   </property>
                 </serializedBean>
               </action>
-              <action name="Uninstall bsrvflt engine" id="131" beanClass="com.install4j.runtime.beans.actions.misc.RunExecutableAction" actionElevationType="elevated" failureStrategy="askRetryQuit" errorMessage="${i18n:FailedToUninstallvfltEngineForUninstall}">
+              <action name="Uninstall bsrvflt engine" id="131" beanClass="com.install4j.runtime.beans.actions.control.RunScriptAction" actionElevationType="elevated" failureStrategy="askRetryQuit" errorMessage="${i18n:FailedToUninstallvfltEngineForUninstall}">
                 <serializedBean>
-                  <property name="arguments" type="array" elementType="string" length="2">
-                    <element index="0">/driver_uninstall</element>
-                    <element index="1">${installer:sys.installationDir}\bin\bsrvflt.inf</element>
-                  </property>
-                  <property name="executable">
-                    <object class="java.io.File">
-                      <string>bin/bsrcon.exe</string>
-                    </object>
-                  </property>
-                  <property name="wait" type="boolean" value="true" />
-                  <property name="workingDirectory">
-                    <object class="java.io.File">
-                      <string>bin</string>
+                  <property name="script">
+                    <object class="com.install4j.api.beans.ScriptProperty">
+                      <property name="value" type="string">java.io.File helper = new java.io.File(context.getResourceDirectory(), "bsrDriverSetup.exe");
+java.io.File inf = new java.io.File(context.getInstallationDirectory(), "bin/bsrvflt.inf");
+Process p = new ProcessBuilder(helper.getAbsolutePath(), "uninstall", inf.getAbsolutePath())
+    .directory(inf.getParentFile()).redirectErrorStream(true).start();
+try (java.io.BufferedReader log = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()))) {
+    String line;
+    while ((line = log.readLine()) != null) {
+        Util.logInfo(context, line);
+    }
+}
+int result = p.waitFor();
+Util.logInfo(context, "uninstall bsrvflt.inf returned " + result);
+if (result == 3010) {
+    context.setVariable("bsr.driverRebootRequired", Boolean.TRUE);
+    if (!context.isUnattended() &amp;&amp; !context.isRebootRequired()) {
+        context.triggerReboot(true);
+    }
+    return true;
+}
+return result == 0;</property>
                     </object>
                   </property>
                 </serializedBean>

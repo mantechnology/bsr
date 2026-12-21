@@ -7,20 +7,21 @@
 # Variable
 ##########################################################################################
 
-BSR_LOG_PATH=`bsrcon /get_log_path`
-# BSR-1215
-BSRMON_FILE_PATH=`bsrmon /get file_path`
-# BSR-1260
-BSRMON_FILE_PATH=$(echo $BSRMON_FILE_PATH | cut -d ':' -f2)
+BSR_LOG_PATH=/var/log/bsr
+if [ -r /etc/bsr.d/.log_path ]; then
+    IFS= read -r configured_path < /etc/bsr.d/.log_path || :
+    case "$configured_path" in
+        /*) BSR_LOG_PATH=$configured_path ;;
+    esac
+fi
 
 BSRSUPPORT_LOG=$BSR_LOG_PATH/bsrsupport.log
-echo [`date "+%Y-%m-%d_%H:%M:%S.%2N"`] [bsrsupport] start. > $BSRSUPPORT_LOG
+echo [`date "+%Y-%m-%d_%H:%M:%S.%2N"`] [bsrsupport] start. > "$BSRSUPPORT_LOG"
 
-# BSR-1130
 Logging()
 {
 	echo -e ${1}
-	echo -e [`date "+%Y-%m-%d_%H:%M:%S.%2N"`] ${1} >> $BSRSUPPORT_LOG
+	echo -e [`date "+%Y-%m-%d_%H:%M:%S.%2N"`] ${1} >> "$BSRSUPPORT_LOG"
 }
 
 Logging "[Check environments] start.";
@@ -30,8 +31,8 @@ HOSTNAME=`hostname`
 SUPPORT_HOME=${BSR_PATH}/support
 
 
-# BSR-976 add option to exclude system log collection to bsrsupport
-# BSR-1117 add bsrsupport options --exclude-system-log, --exclude-perfmon
+# add option to exclude system log collection to bsrsupport
+# add bsrsupport options --exclude-system-log, --exclude-perfmon
 for arg in "$@"
 do
 	if [ "$arg" = "-exclude_systemlog" ]; then
@@ -39,7 +40,7 @@ do
 	elif [ "$arg" = "--exclude-system-log" ]; then
 		EXCLUDE_SYSLOG=true
 	elif [ "$arg" = "--exclude-perfmon" ]; then
-		EXCLUDE_PERFMON=true
+		: # Accepted for compatibility.
 	else
 		CORE_FILE_PATH=${arg}
 	fi
@@ -75,15 +76,11 @@ GetBSRInfo()
 	BSR_CFG_DIR=${BSR_DIR}/conf
 	BSR_MOD_DIR=${BSR_DIR}/module
 	BSR_LOG_DIR=${BSR_DIR}/log
-	BSR_MON_DIR=${BSR_DIR}/perfmon
 
 	mkdir -p ${BSR_DIR}
 	mkdir -p ${BSR_CFG_DIR}
 	mkdir -p ${BSR_MOD_DIR}
 	mkdir -p ${BSR_LOG_DIR}
-	if [ 0 -eq ${#EXCLUDE_PERFMON} ]; then
-		mkdir -p ${BSR_MON_DIR}
-	fi
 	if [ -e /proc/bsr ]; then
 		cat /proc/bsr > ${BSR_DIR}/bsr_state
 		Logging "bsr_state"
@@ -108,32 +105,21 @@ GetBSRInfo()
 		bsradm dump --config-file=$BSR_CONF_FILE > ${BSR_DIR}/dump
 	fi
 
-	if [ -d $BSR_LOG_PATH ]; then
-		# BSR-1117
-		cp -rL ${BSR_LOG_PATH}/bsr.log* ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/bsradm.log* ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/bsrsetup.log* ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/bsrmeta.log* ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/bsrapp.log* ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/xfs_logprint*.log ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/xfs_repair*.log ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/tune2fs*.log ${BSR_LOG_DIR} 2> /dev/null
-		cp -rL ${BSR_LOG_PATH}/fsck*.log ${BSR_LOG_DIR} 2> /dev/null
+	if [ -d "$BSR_LOG_PATH" ]; then
+		cp -rL "$BSR_LOG_PATH"/bsr.log* ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/bsradm.log* ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/bsrsetup.log* ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/bsrmeta.log* ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/bsrapp.log* ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/xfs_logprint*.log ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/xfs_repair*.log ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/tune2fs*.log ${BSR_LOG_DIR} 2> /dev/null
+		cp -rL "$BSR_LOG_PATH"/fsck*.log ${BSR_LOG_DIR} 2> /dev/null
 		Logging "Get bsr log"
 	else
 		Logging "bsr log (${BSR_LOG_PATH}) not found."
 	fi
 
-	if [ 0 -eq ${#EXCLUDE_PERFMON} ]; then
-		if [ -d $BSRMON_FILE_PATH ]; then
-			cp -rL ${BSRMON_FILE_PATH}/* ${BSR_MON_DIR} 2> /dev/null
-			Logging "Get bsr perfmon log"
-		else
-			Logging "bsrmon file path (${BSRMON_FILE_PATH}) not found."
-		fi
-	else
-		Logging "skip collection of perfmon log."
-	fi
 
 }
 
@@ -143,7 +129,7 @@ GetSystemInfo()
 
 	# Logs
 	mkdir -p ${SYS_DIR}
-	dmesg > ${SYS_DIR}/dmeg
+	dmesg > ${SYS_DIR}/dmesg
 	if [ -e "/var/log/messages" ]; then
 		cp -L /var/log/messages* ${SYS_DIR}/
 		Logging "messages"
@@ -151,7 +137,7 @@ GetSystemInfo()
 		cp -L /var/log/syslog ${SYS_DIR}/
 		Logging "syslog"
 	else
-		echo "/var/log/systemlog doesn't exit" > ${SYS_DIR}/none_messages_syslog
+		echo "/var/log/systemlog doesn't exist" > ${SYS_DIR}/none_messages_syslog
 		Logging "none_messages_syslog"
 	fi
 	cp -L /var/log/*.log ${SYS_DIR}/
@@ -186,12 +172,18 @@ GetSystemInfo()
 
 	# Network Information
 	ip addr > ${SYS_DIR}/ifconfig_a
-	if [ -e "/usr/sbin/ethtool" ]; then
-		for i in `ip addr | egrep "*: eth*|*: bond*" | awk '{ print $2}' | awk -F':' '{ print $1}'`; do ethtool $i; done > ${SYS_DIR}/ethtoollog
-	elif [ -e "/usr/bin/lshw" ] || [ -e "/usr/sbin/lshw" ]; then
-		lshw -class network > ${SYS_DIR}/ethtoollog
+	if command -v ethtool > /dev/null 2>&1; then
+		# Include all interface names, including those without an IP address.
+		for i in $(ip -o link show | awk -F': ' '{ print $2 }'); do
+			# ip may append the peer interface (for example, veth0@if7).
+			i=${i%%@*}
+			printf '\n=== Interface: %s ===\n' "$i"
+			ethtool "$i" 2>&1
+		done > ${SYS_DIR}/ethtoollog
+	elif command -v lshw > /dev/null 2>&1; then
+		lshw -class network > ${SYS_DIR}/ethtoollog 2>&1
 	else
-		echo "ethtoollog doesn't exit" > ${SYS_DIR}/none_ethtoollog
+		echo "ethtoollog doesn't exist" > ${SYS_DIR}/none_ethtoollog
 		Logging "none_ethtoollog"
 	fi
 
@@ -207,7 +199,6 @@ GetSystemInfo()
 		ss -nap > ${SYS_DIR}/ss
 	fi
 
-	# BSR-1596
 	if [ -e "/etc/network/interfaces" ]; then
 		cp -L /etc/network/interfaces ${SYS_DIR}/sysconfignetworkfile
 	fi
@@ -216,7 +207,7 @@ GetSystemInfo()
 	fi
 	if ! [ -e "/etc/network/interfaces" ] && ! compgen -G "/etc/netplan/*" > /dev/null; then
 		if compgen -G "/etc/NetworkManager/system-connections/*" > /dev/null; then	 # redhat
-			# BSR-1555 Check files exist in system-connections using compgen
+			# Check files exist in system-connections using compgen
 			cp -L /etc/NetworkManager/system-connections/* ${SYS_DIR}/
 		elif [ -f "/etc/sysconfig/network" ]; then			# redhat(legacy)
 			cp -L /etc/sysconfig/network  ${SYS_DIR}/sysconfignetworkfile
@@ -231,7 +222,7 @@ GetSystemInfo()
 				fi
 			done
 		else
-			echo "sysconfig-network doesn't exit" > ${SYS_DIR}/none_sysconfignetworkfile
+			echo "sysconfig-network doesn't exist" > ${SYS_DIR}/none_sysconfignetworkfile
 			Logging "none_sysconfignetworkfile"
 		fi
 	fi
@@ -242,13 +233,13 @@ GetSystemInfo()
 	if [ -e "/etc/hosts.deny" ]; then
 		cp -L /etc/hosts.deny ${SYS_DIR}/
 	else
-		echo "/etc/hosts.deny doesn't exit" > ${SYS_DIR}/none_hosts.deny
+		echo "/etc/hosts.deny doesn't exist" > ${SYS_DIR}/none_hosts.deny
 		Logging "none_hosts.deny"
 	fi
 	if [ -e "/etc/hosts.allow" ]; then
 		cp -L /etc/hosts.allow ${SYS_DIR}/
 	else
-		echo "/etc/hosts.allow doesn't exit" > ${SYS_DIR}/none_hosts.allow
+		echo "/etc/hosts.allow doesn't exist" > ${SYS_DIR}/none_hosts.allow
 		Logging "none_hosts.allow"
 	fi
 	Logging "network"
@@ -277,7 +268,7 @@ GetSystemInfo()
 	if [ -e "/etc/skel/.bash_logout" ]; then
 		cp -L /etc/skel/.bash_logout ${SKEL_DIR}/bash_logout
 	else
-		echo "/etc/skel/.bash_logout doesn't exit" > ${SKEL_DIR}/none_bash_logout
+		echo "/etc/skel/.bash_logout doesn't exist" > ${SKEL_DIR}/none_bash_logout
 		Logging "none_bash_logout"
 	fi
 
@@ -286,14 +277,14 @@ GetSystemInfo()
 	elif [ -e "/etc/skel/.profile" ]; then					# devian
 		cp -L /etc/skel/.profile ${SKEL_DIR}/profile
 	else
-		echo "bash profile doesn't exit" > ${SKEL_DIR}/none_bash_profile
+		echo "bash profile doesn't exist" > ${SKEL_DIR}/none_bash_profile
 		Logging "none_bash_profile"
 	fi
 
 	if [ -e "/etc/skel/.bashrc" ]; then
 		cp -L /etc/skel/.bashrc ${SKEL_DIR}/bash_bashrc
 	else
-		echo "/etc/skel/.bashrc doesn't exit" > ${SKEL_DIR}/none_bashrc
+		echo "/etc/skel/.bashrc doesn't exist" > ${SKEL_DIR}/none_bashrc
 		Logging "none_bashrc"
 	fi
 
@@ -302,14 +293,14 @@ GetSystemInfo()
 	elif [ -e /root/.profile ]; then					# devian
 		cp -L /root/.profile ${USR_DIR}/root_profile
 	else
-		echo "/root/.profile doesn't exit" > ${USR_DIR}/none_root_profile
+		echo "/root/.profile doesn't exist" > ${USR_DIR}/none_root_profile
 		Logging "none_root_profile"
 	fi
 
 	if [ -e "/root/.bashrc" ]; then
 		cp -L /root/.bashrc ${USR_DIR}/root_bashrc
 	else
-		echo "/root/.bashrc doesn't exit" > ${USR_DIR}/none_root_bashrc
+		echo "/root/.bashrc doesn't exist" > ${USR_DIR}/none_root_bashrc
 	fi
 
 	Logging "bash info"
@@ -367,14 +358,16 @@ GetSystemInfo()
 	if [ -e "/etc/selinux/config" ]; then
 		cp -L /etc/selinux/config ${SELIX_DIR}/
 	else
-		echo "/etc/selinux/config doesn't exit." > ${SELIX_DIR}/none_selinux_config
+		echo "/etc/selinux/config doesn't exist." > ${SELIX_DIR}/none_selinux_config
 		Logging "none_selinux_config"
 	fi
 	Logging "system configure"
 
 	# services
-	if ( which service > /dev/null 2>&1 ); then
-		service --status-all > ${SYS_DIR}/service_status_all
+	if [ -d /etc/init.d ] && command -v service > /dev/null 2>&1; then
+		service --status-all > ${SYS_DIR}/service_status_all 2>&1
+	else
+		Logging "skip SysV service status: service or /etc/init.d not available."
 	fi
 
 	if ( which chkconfig > /dev/null 2>&1 ); then
@@ -388,14 +381,22 @@ GetSystemInfo()
 	Logging "service"
 
 	# firewalls
-	if [ -f "/sbin/iptables" ]; then			# redhat 6, 7, devian
-		iptables -L  > ${SYS_DIR}/iptableList
+	if command -v iptables > /dev/null 2>&1; then
+		iptables -L > ${SYS_DIR}/iptableList 2>&1
 	fi
 
-	if [ -f "/usr/bin/firewall-cmd" ]; then			# redhat 7
-		firewall-cmd --list-all > ${SYS_DIR}/firewalld_list_all
-		firewall-cmd --zone=public --list-ports > ${SYS_DIR}/firewalld_public
-		firewall-cmd --permanent --zone=public --list-ports > ${SYS_DIR}/firewalld_permanent_public
+	if command -v nft > /dev/null 2>&1; then
+		nft list ruleset > ${SYS_DIR}/nft_ruleset 2>&1
+	fi
+
+	if command -v firewall-cmd > /dev/null 2>&1; then
+		if firewall-cmd --state > /dev/null 2>&1; then
+			firewall-cmd --list-all > ${SYS_DIR}/firewalld_list_all 2>&1
+			firewall-cmd --zone=public --list-ports > ${SYS_DIR}/firewalld_public 2>&1
+			firewall-cmd --permanent --zone=public --list-ports > ${SYS_DIR}/firewalld_permanent_public 2>&1
+		else
+			Logging "skip firewalld information: firewalld is not running."
+		fi
 	fi
 	Logging "firewalls"
 }
@@ -451,7 +452,7 @@ GetCoreDumpFile()
 	fi
 }
 
-# BSR-675 add debugfs info to support file
+# add debugfs info to support file
 GetBSRDebugfs()
 {
 	Logging "Get BSR debugfs...";
@@ -476,7 +477,7 @@ Logging "[GetBSRInfo] start."
 GetBSRInfo
 Logging "[GetBSRInfo] complete."
 
-# BSR-976 add option to exclude system log collection to bsrsupport
+# add option to exclude system log collection to bsrsupport
 if [ 0 -eq ${#EXCLUDE_SYSLOG} ]; then
 	Logging "[GetSystemInfo] start."
 	GetSystemInfo
@@ -494,4 +495,4 @@ Logging "[Archive] start."
 Archive
 Logging "[Archive] complete."
 
-echo [`date "+%Y-%m-%d_%H:%M:%S.%2N"`] [bsrsupport] complete. >> $BSRSUPPORT_LOG
+echo [`date "+%Y-%m-%d_%H:%M:%S.%2N"`] [bsrsupport] complete. >> "$BSRSUPPORT_LOG"

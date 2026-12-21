@@ -39,10 +39,8 @@ static struct version __bsr_utils_version = {};
 char *lprogram = NULL;
 char *lcmd = NULL;
 int llevel = INFO_LEVEL;
-// BSR-1031
 int lstatus = 0;
 char execution_log[512] = {0,};
-// BSR-1112
 char lpath[256] = {0,};
 void dt_pretty_print_uuids(const uint64_t* uuid, unsigned int flags)
 {
@@ -98,8 +96,8 @@ void dt_print_v9_uuids(const uint64_t* uuid, unsigned int mdf_flags, unsigned in
 	       mdf_peer_flags & MDF_PEER_OUTDATED ? 1 : 0,
 		   mdf_peer_flags & MDF_PEER_FENCING ? 1 : 0, 
 		   mdf_peer_flags & MDF_PEER_FULL_SYNC ? 1 : 0,
-		   mdf_flags & MDF_LAST_PRIMARY ? 1 : 0, // DW-1291 provide LastPrimary Information.
-		   mdf_flags & MDF_WAS_PRIMARY ? 1: 0 // BSR-1392
+		   mdf_flags & MDF_LAST_PRIMARY ? 1 : 0, // provide LastPrimary Information.
+		   mdf_flags & MDF_WAS_PRIMARY ? 1: 0
 		   );
 }
 
@@ -126,8 +124,8 @@ void dt_pretty_print_v9_uuids(const uint64_t* uuid, unsigned int mdf_flags, unsi
 		"                            -<  The peer's disk was out-dated or inconsistent  >--+ | | | |\n"
 		"                               -<   A fence policy other the dont-care was used  >--+ | | |\n"
 		"                -<  Node was in the progress of marking all blocks as out of sync  >--+ | |\n"
-		"                                                     -<  Node was/is a Last Primary  >--+ |\n" // DW-1291 provide LastPrimary Information.
-		"                       -<  Promotion status at the time of recent resource activation  >--+\n" // BSR-1392
+		"                                                     -<  Node was/is a Last Primary  >--+ |\n" // provide LastPrimary Information.
+		"                       -<  Promotion status at the time of recent resource activation  >--+\n"
 		"\n");
 }
 
@@ -256,13 +254,13 @@ static void version_from_str(struct version *rel, const char *token)
 		return;
 	min = strtol(dot+1, &dot, 10);
 	if (*dot != '.') {
-		// BSR-713 output as 0 if there is no sub version
+		// output as 0 if there is no sub version
 		sub = 0;
 	} else 
 		sub = strtol(dot+1, &dot, 10);
 	
 	if (*dot != '.') {
-		// BSR-713 output as 0 if there is no patch version
+		// output as 0 if there is no patch version
 		pat = 0;
 	} else
 		pat = strtol(dot+1, &dot, 10);
@@ -291,7 +289,6 @@ static void parse_version(struct version *rel, const char *text)
 		case BEGIN:
 			if (!strcmp(token, "BSR:"))
 				ex = F_VER;
-			// BSR-717
 			else if (!strncmp(token, "BSR:", 4)) {
 				version_from_str(rel, token + 4);
 				ex = BEGIN;
@@ -521,7 +518,6 @@ static const uint32_t crc32c_table[256] = {
 
 
 #ifdef _WIN
-// BSR-1182 
 BOOLEAN is_reboot_after_installation()
 {
 	DWORD lResult = ERROR_SUCCESS;
@@ -538,7 +534,7 @@ BOOLEAN is_reboot_after_installation()
 			RegCloseKey(hKey);
 			lResult = RegOpenKeyEx(HKEY_LOCAL_MACHINE, bsrRegistry, 0, KEY_ALL_ACCESS, &hKey);
 			if (ERROR_SUCCESS == lResult) {
-				// BSR-1431 check if the registry value exists
+				// check if the registry value exists
 				lResult = RegQueryValueEx(hKey, "boot_not_completed", NULL, &type, (PBYTE)&buf, &size);
 				if (ERROR_FILE_NOT_FOUND == lResult) {
 					RegCloseKey(hKey);
@@ -613,7 +609,7 @@ out:
 	return cli_log_file_max_count;
 }
 
-// BSR-605 delete if there are more saved files than the maximum number of files set.
+// delete if there are more saved files than the maximum number of files set.
 int bsr_apply_max_count_of_backup_files(char* _fullpath, int max_cnt)
 {
 	DIR *dp = NULL;
@@ -633,7 +629,7 @@ int bsr_apply_max_count_of_backup_files(char* _fullpath, int max_cnt)
 	ptr = strrchr(_fullpath, '/');
 #endif
 	memcpy(path, _fullpath, ((ptr + 1) - _fullpath));
-	// BSR-621 invalid backup file name
+	// invalid backup file name
 	snprintf(name, strlen(ptr) + 1, "%s_", ptr + 1);
 
 	if ((dp = opendir(path)) == NULL) {
@@ -643,10 +639,9 @@ int bsr_apply_max_count_of_backup_files(char* _fullpath, int max_cnt)
 		int i, j;
 		int cnt = 0;
 
-		// BSR-1238
 		while ((entry = readdir(dp)) != NULL) {
 			if (strstr(entry->d_name, name)) {
-				// BSR-1238 if max_cnt is 1, delete all backup files because only the source files must exist
+				// if max_cnt is 1, delete all backup files because only the source files must exist
 				if (max_cnt == 1) {
 #ifdef _WIN
 					snprintf(fullpath, sizeof(fullpath), "%s\\%s", path, entry->d_name);
@@ -660,7 +655,7 @@ int bsr_apply_max_count_of_backup_files(char* _fullpath, int max_cnt)
 			}
 		}
 
-		// BSR-1238 remove more backup files than the maximum files.
+		// remove more backup files than the maximum files.
 		if (cnt >= max_cnt) {
 			char **files;
 
@@ -683,7 +678,7 @@ int bsr_apply_max_count_of_backup_files(char* _fullpath, int max_cnt)
 			i = 0;
 			while ((entry = readdir(dp)) != NULL) {
 				if (strstr(entry->d_name, name)) {
-					// BSR-618 delete all saved backup files
+					// delete all saved backup files
 					memcpy(files[i], entry->d_name, sizeof(entry->d_name));
 					i++;
 				}
@@ -710,7 +705,7 @@ int bsr_apply_max_count_of_backup_files(char* _fullpath, int max_cnt)
 	return 0;
 }
 
-// BSR-605 if the file is larger than CLI_LOG_FILE_MAX_SIZE(50M), rename it and save it.
+// if the file is larger than CLI_LOG_FILE_MAX_SIZE(50M), rename it and save it.
 bool bsr_backup_file(char* _fullpath)
 {
 	time_t t = time(NULL);
@@ -732,7 +727,6 @@ bool bsr_backup_file(char* _fullpath)
 
 }
 
-// BSR-1112
 void bsr_log_path()
 {	
 #ifdef _WIN
@@ -838,11 +832,9 @@ FILE *bsr_open_log()
 }
 
 
-// BSR-1378
 #ifdef _WIN
 #include <winternl.h>
 
-// BSR-1465
 #define STATUS_SUCCESS 0
 #define STATUS_INFO_LENGTH_MISMATCH ((NTSTATUS)0xC0000004L)
 #define SystemProcessInformation 5
@@ -968,7 +960,6 @@ pid_t get_parent_pid(pid_t pid)
 	return ppid;
 }
 #endif
-// BSR-1378
 #define MAX_PARENT_PID_COUNT 10
 
 long bsr_log_format(char* b, const char* func, int line, enum cli_log_level level)
@@ -1010,7 +1001,7 @@ long bsr_log_format(char* b, const char* func, int line, enum cli_log_level leve
 	
 	pid = getpid();
 #ifdef _WIN
-	// BSR-1109 The PID obtained by cygwin on windows requires an additional call to the following functions.
+	// The PID obtained by cygwin on windows requires an additional call to the following functions.
 	pid = cygwin_internal(CW_CYGWIN_PID_TO_WINPID, pid);
 	ppid = get_parent_pid(pid);
 #else
@@ -1018,7 +1009,7 @@ long bsr_log_format(char* b, const char* func, int line, enum cli_log_level leve
 #endif
 
 	if(ppid) {
-		// BSR-1378 prints parent and grandparent processes. Up to 10
+		// prints parent and grandparent processes. Up to 10
 		if (ppid != end_ppid)
 			offset += snprintf(b + offset, 512 - offset, "[ppids:");
 
@@ -1028,7 +1019,7 @@ long bsr_log_format(char* b, const char* func, int line, enum cli_log_level leve
 			offset += snprintf(b + offset, 512 - offset, "%s(%d)", process_name, ppid);
 			ppid = get_parent_pid(ppid);
 
-			// BSR-1378 stop when duplicate pids are found.
+			// stop when duplicate pids are found.
 			for (i = 0; i < parent_cnt; i++) {
 				if (ppid == ppids[i]) {
 					ppid = end_ppid;
@@ -1045,7 +1036,6 @@ long bsr_log_format(char* b, const char* func, int line, enum cli_log_level leve
 		}
 	}
 
-	// BSR-622
 	offset += snprintf(b + offset, 512 - offset, "[pid:%d][func:%s][line:%d][cmd:%s] ", pid, func, line, ((lcmd == NULL) ? "NULL" : lcmd));
 	
 	return offset;
@@ -1102,10 +1092,9 @@ void bsr_write_log(const char* func, int line, enum cli_log_level level, bool wr
 	char b[514];
 	long offset = 0;
 	va_list args;
-	// BSR-773 save the original error number before opening the log file
+	// save the original error number before opening the log file
 	int origin_errno = errno; 
 
-	// BSR-614
 	if (level > llevel)
 		return;
 	
@@ -1120,7 +1109,6 @@ void bsr_write_log(const char* func, int line, enum cli_log_level level, bool wr
 		return;
 	}
 
-	// BSR-773
 	errno = origin_errno;
 	memset(b, 0, sizeof(b));
 
@@ -1145,7 +1133,6 @@ void bsr_write_log(const char* func, int line, enum cli_log_level level, bool wr
 	va_end(args);
 
 	fprintf(fp, "%s", b);
-	// BSR-671
 	if (line_break) {
 #ifdef _WIN
 		fprintf(fp, "\r\n");
@@ -1174,7 +1161,6 @@ void bsr_write_vlog(const char* func, int line, enum cli_log_level level, const 
 
 	vsnprintf(b + offset, 512 - offset, fmt, args);
 
-	// BSR-671
 #ifdef _WIN
 	fprintf(fp, "%s\r\n", b);
 #else
@@ -1183,16 +1169,22 @@ void bsr_write_vlog(const char* func, int line, enum cli_log_level level, const 
 	fclose(fp);
 }
 
-// BSR-1031
 void set_exec_log(int argc, char** argv)
 {
 	int i = 0;
-	int offset = 0;
+	size_t offset = 0;
 
 	memset(execution_log, 0, sizeof(execution_log));
 
-	for (i = 0; i < argc; i++)
-		offset += snprintf(execution_log + offset, 512 - offset, " %s", argv[i]);
+	for (i = 0; i < argc; i++) {
+		int written = snprintf(execution_log + offset,
+			sizeof(execution_log) - offset, " %s", argv[i]);
+
+		/* snprintf returns the required size, even when the log is truncated. */
+		if (written < 0 || (size_t)written >= sizeof(execution_log) - offset)
+			break;
+		offset += written;
+	}
 }
 
 void bsr_exec_log()

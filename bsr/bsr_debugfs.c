@@ -27,7 +27,6 @@ static struct dentry *bsr_debugfs_root;
 static struct dentry *bsr_debugfs_version;
 static struct dentry *bsr_debugfs_resources;
 static struct dentry *bsr_debugfs_minors;
-// BSR-875
 static struct dentry *bsr_debugfs_alloc_mem;
 
 static void seq_print_age_or_dash(struct seq_file *m, bool valid, ktime_t dt)
@@ -140,7 +139,7 @@ static void seq_print_one_request(struct seq_file *m, struct bsr_request *req, k
 #define RQ_HDR_AL "\tin AL"
 #define RQ_HDR_SUBMIT "\tsubmit"
 #define RQ_HDR_PEER "\tsent\tacked\tdone"
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST)) {
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST)) {
 		seq_printf(m, "\t%d", (int)ktime_to_ms(ktime_sub(now, req->start_kt)));
 		seq_print_age_or_dash(m, s & RQ_IN_ACT_LOG, ktime_sub(now, req->in_actlog_kt));
 		seq_print_age_or_dash(m, s & RQ_LOCAL_PENDING, ktime_sub(now, req->submit_kt));
@@ -216,7 +215,7 @@ static void seq_print_waiting_for_AL(struct seq_file *m, struct bsr_resource *re
 		if (n) {
 			seq_printf(m, "%u\t%u\t", device->minor, device->vnr);
 			if (req) {
-				if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+				if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 					seq_printf(m, "%d\t", (int)ktime_to_ms(ktime_sub(now, req->start_kt)));
 				else
 					seq_printf(m, "%d\t", (int)jiffies_to_msecs(jif - req->start_jif));
@@ -362,7 +361,7 @@ static void seq_print_resource_transfer_log_summary(struct seq_file *m,
 	unsigned int show_state = 0;
 
 	UNREFERENCED_PARAMETER(connection);
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST)) 
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 		seq_puts(m, "n\tdevice\tvnr\t" RQ_HDR_TIMING_STAT);
 	else
 		seq_puts(m, "n\tdevice\tvnr\t" RQ_HDR);
@@ -564,7 +563,7 @@ int bsr_version_show(struct seq_file *m, void *ignored)
 
 
 #ifdef _LIN
-// BSR-875 collecting memory usage of BSR module
+// collecting memory usage of BSR module
 static int bsr_alloc_mem_show(struct seq_file *m, void *ignored)
 {
 	int pages = PAGE_SIZE / 1024; // kbytes
@@ -741,7 +740,6 @@ int connection_transport_show(struct seq_file *m, void *ignored)
 	return 0;
 }
 
-// BSR-683
 int connection_transport_speed_show(struct seq_file *m, void *ignored)
 {
 	struct bsr_connection *connection = m->private;
@@ -753,8 +751,8 @@ int connection_transport_speed_show(struct seq_file *m, void *ignored)
 
 	transport->sum_start_time = now;
 	
-	// BSR-740 init sum_start_time
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_NETWORK_SPEED))) {
+	// init sum_start_time
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_NETWORK_SPEED))) {
 		seq_printf(m, "'network' performance monitor is disabled.\n");
 		return 0;
 	}
@@ -768,14 +766,13 @@ int connection_transport_speed_show(struct seq_file *m, void *ignored)
 	return 0;
 }
 
-// BSR-571
 int connection_send_buf_show(struct seq_file *m, void *ignored)
 {
 	struct bsr_connection *connection = m->private;
 	enum bsr_stream stream;
 	int i = 0;
 
-	// BSR-839 passing in_flight_cnt as sendbuf performance data
+	// passing in_flight_cnt as sendbuf performance data
 	/* ap_in_flight size_bytes cnt */
 	seq_printf(m, "ap %lld %d ", (long long)atomic_read64(&connection->ap_in_flight), atomic_read(&connection->ap_in_flight_cnt));
 	/* rs_in_flight size_bytes cnt */
@@ -1098,7 +1095,7 @@ int peer_device_resync_extents_show(struct seq_file *m, void *ignored)
 	return 0;
 }
 
-// BSR-970 change resync_ratio to peer_device's entry
+// change resync_ratio to peer_device's entry
 int peer_device_resync_ratio_show(struct seq_file *m, void *ignored)
 {
 	struct bsr_peer_device *peer_device = m->private;
@@ -1156,7 +1153,7 @@ int device_oldest_requests_show(struct seq_file *m, void *ignored)
 	/* BUMP me if you change the file format/content/presentation */
 	seq_printf(m, "v: %u\n\n", 0);
 
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST)) 
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 		seq_puts(m, RQ_HDR_TIMING_STAT);
 	else
 		seq_puts(m, RQ_HDR); 
@@ -1270,16 +1267,16 @@ static void device_act_log_stat_reset(struct bsr_device * device)
 
 extern atomic_t g_fake_al_used;
 
-// BSR-765 add AL performance aggregation
+// add AL performance aggregation
 int device_act_log_stat_show(struct seq_file *m, void *ignored)
 {
 	struct bsr_device *device = m->private;
 
-	// BSR-776 to avoid panic, check the device with get_ldev
+	// to avoid panic, check the device with get_ldev
 	if (!get_ldev_if_state(device, D_FAILED)) 
 		return -ENODEV;
 
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))) {
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))) {
 		seq_printf(m, "'alstat' performance monitor is disabled.\n");
 		device_act_log_stat_reset(device);
 		put_ldev(__FUNCTION__, device);
@@ -1344,12 +1341,12 @@ int device_io_complete_show(struct seq_file *m, void *ignored)
 	struct timing_stat local;
 	struct timing_stat master;
 
-	// BSR-776 to avoid panic, check the device with get_ldev
+	// to avoid panic, check the device with get_ldev
 	if (!get_ldev_if_state(device, D_FAILED)) 
 		return -ENODEV;
 
-	// BSR-740 init perf data
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_COMPLETE))) {
+	// init perf data
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_COMPLETE))) {
 		seq_printf(m, "'ioclat' performance monitor is disabled.\n");
 		memset(&device->local_complete_kt, 0, sizeof(struct timing_stat));
 		memset(&device->master_complete_kt, 0, sizeof(struct timing_stat));
@@ -1362,7 +1359,7 @@ int device_io_complete_show(struct seq_file *m, void *ignored)
 	memset(&device->local_complete_kt, 0, sizeof(struct timing_stat));
 	memset(&device->master_complete_kt, 0, sizeof(struct timing_stat));
 
-	// BSR-1072 add completed local/master IO count data
+	// add completed local/master IO count data
 	/* local_cnt local_min local_max local_avg master_cnt master_min master_max master_avg */
 	seq_printf(m, "%u %lld %lld %lld %u %lld %lld %lld\n",
 			atomic_read(&local.cnt),
@@ -1387,12 +1384,12 @@ int device_io_stat_show(struct seq_file *m, void *ignored)
 	unsigned int read_io_cnt, write_io_cnt = 0;
 	unsigned int read_io_size, write_io_size = 0;
 
-	// BSR-776 to avoid panic, check the device with get_ldev
+	// to avoid panic, check the device with get_ldev
 	if (!get_ldev_if_state(device, D_FAILED)) 
 		return -ENODEV;
 	
-	// BSR-740 init perf data
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_STAT))) {
+	// init perf data
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_STAT))) {
 		seq_printf(m, "'iostat' performance monitor is disabled\n");
 		atomic_set(&device->io_cnt[READ], 0);
 		atomic_set(&device->io_cnt[WRITE], 0);
@@ -1409,7 +1406,7 @@ int device_io_stat_show(struct seq_file *m, void *ignored)
 	read_io_size = atomic_xchg(&device->io_size[READ], 0);
 	write_io_size = atomic_xchg(&device->io_size[WRITE], 0);
 
-	// BSR-687 I/O throughput and latency	
+	// I/O throughput and latency
 	/* riops rios rkbs rkb wiops wios rkbs rkb */
 	if (period > 0) {
 		seq_printf(m, "%u %u %u %u %u %u %u %u\n",
@@ -1419,7 +1416,7 @@ int device_io_stat_show(struct seq_file *m, void *ignored)
 				write_io_size / period, write_io_size);
 	}
 	else {
-		// BSR-776 also output aggregated data in less than 1 second
+		// also output aggregated data in less than 1 second
 		seq_printf(m, "%u %u %u %u %u %u %u %u\n",
 				read_io_cnt, read_io_cnt,
 				read_io_size, read_io_size,
@@ -1431,7 +1428,6 @@ int device_io_stat_show(struct seq_file *m, void *ignored)
 	return 0;
 }
 
-// BSR-1054
 int device_io_pending_show(struct seq_file *m, void *ignored)
 {
 	struct bsr_device *device = m->private;
@@ -1443,7 +1439,7 @@ int device_io_pending_show(struct seq_file *m, void *ignored)
 	if (!get_ldev_if_state(device, D_FAILED)) 
 		return -ENODEV;
 	
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_IO_PENDING))) {
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_IO_PENDING))) {
 		seq_printf(m, "'io_pending' performance monitor is disabled.\n");
 		put_ldev(__FUNCTION__, device);
 		return 0;
@@ -1499,7 +1495,6 @@ static void device_req_timing_reset(struct bsr_device * device)
 	
 	memset(&device->req_destroy_kt, 0, sizeof(struct timing_stat));
 
-	// BSR-938
 	rcu_read_lock();
 	for_each_peer_device_rcu(peer_device, device) {
 		peer_device->reqs = 0;
@@ -1517,12 +1512,12 @@ int device_req_timing_show(struct seq_file *m, void *ignored)
 	unsigned long flags;
 	unsigned int al_cnt = 0;
 
-	// BSR-776 to avoid panic, check the device with get_ldev
+	// to avoid panic, check the device with get_ldev
 	if (!get_ldev_if_state(device, D_FAILED)) 
 		return -ENODEV;
 
-	// BSR-740 init perf data
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))) {
+	// init perf data
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))) {
 		seq_printf(m, "'reqstat' performance monitor is disabled.\n");
 		device_req_timing_reset(device);
 		atomic_set(&device->al_updates_cnt, 0);
@@ -1548,7 +1543,7 @@ int device_req_timing_show(struct seq_file *m, void *ignored)
 	show_stat("after_bm_write", device->al_after_bm_write_hinted_kt, al_cnt);
 	show_stat("after_sync_page", device->al_after_sync_page_kt, al_cnt);
 
-	// BSR-938 you can remove the list while forwarding it, so use rcu lock.
+	// you can remove the list while forwarding it, so use rcu lock.
 	rcu_read_lock();
 	for_each_peer_device_rcu(peer_device, device) {
 		struct bsr_connection *connection = peer_device->connection;
@@ -1578,24 +1573,23 @@ static void peer_req_timing_reset(struct bsr_peer_device * peer_device)
 	memset(&peer_device->p_destroy_kt, 0, sizeof(struct timing_stat));
 }
 
-// BSR-764 peer request latency	
+// peer request latency
 int device_peer_req_timing_show(struct seq_file *m, void *ignored)
 {
 	struct bsr_device *device = m->private;
 	struct bsr_peer_device *peer_device;
 	unsigned long flags;
 
-	// BSR-776 to avoid panic, check the device with get_ldev
+	// to avoid panic, check the device with get_ldev
 	if (!get_ldev_if_state(device, D_FAILED)) 
 		return -ENODEV;
 
-	if (!(atomic_read(&g_bsrmon_run) & (1 << BSRMON_PEER_REQUEST))) {
+	if (!(atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_PEER_REQUEST))) {
 		seq_printf(m, "'peer_reqstat' performance monitor is disabled.\n");
 		put_ldev(__FUNCTION__, device);
 		return 0;
 	}
 
-	// BSR-938
 	rcu_read_lock();
 	for_each_peer_device_rcu(peer_device, device) {
 		struct bsr_connection *connection = peer_device->connection;
@@ -1636,7 +1630,7 @@ static int bsr_single_open(struct file *file, int (*show)(struct seq_file *, voi
 	if (!parent || !parent->d_inode)
 		goto out;
 	/* serialize with d_delete() */
-	// BSR-935 fix deadlock between bsr_single_open() and debugfs_remove()
+	// fix deadlock between bsr_single_open() and debugfs_remove()
 	if (!bsr_inode_trylock(d_inode(parent)))
 		goto out;
 	/* Make sure the object is still alive */
@@ -1678,7 +1672,7 @@ static const struct file_operations resource_ ## name ## _fops = {	\
 bsr_debugfs_resource_attr(in_flight_summary)
 bsr_debugfs_resource_attr(state_twopc)
 
-// BSR-1096 change debugfs file permissions 0400 -> 0444
+// change debugfs file permissions 0400 -> 0444
 #define bsr_dcf(top, obj, attr) do {		\
 	dentry = debugfs_create_file(#attr, S_IRUGO,	\
 			top, obj, &obj ## _ ## attr ## _fops);	\
@@ -1796,7 +1790,6 @@ void bsr_debugfs_connection_add(struct bsr_connection *connection)
 		return;
 
 	rcu_read_lock();
-	// BSR-1559
 	if(rcu_dereference(connection->transport.net_conf)->peer_node_group[0] != '\0')
 		strncpy(conn_name, rcu_dereference(connection->transport.net_conf)->peer_node_group, sizeof(conn_name) - 1);
 	else
@@ -1866,14 +1859,14 @@ static const struct file_operations device_ ## name ## _fops = {		\
 
 bsr_debugfs_device_attr(oldest_requests)
 bsr_debugfs_device_attr(act_log_extents)
-bsr_debugfs_device_attr(act_log_stat) // BSR-765
+bsr_debugfs_device_attr(act_log_stat)
 bsr_debugfs_device_attr(data_gen_id)
 bsr_debugfs_device_attr(io_frozen)
 bsr_debugfs_device_attr(ed_gen_id)
 
 bsr_debugfs_device_attr(io_stat)
 bsr_debugfs_device_attr(io_complete)
-bsr_debugfs_device_attr(io_pending) // BSR-1054
+bsr_debugfs_device_attr(io_pending)
 bsr_debugfs_device_attr(req_timing)
 bsr_debugfs_device_attr(peer_req_timing)
 
@@ -1910,13 +1903,13 @@ void bsr_debugfs_device_add(struct bsr_device *device)
 	/* debugfs create file */
 	vol_dcf(oldest_requests);
 	vol_dcf(act_log_extents);
-	vol_dcf(act_log_stat); // BSR-765
+	vol_dcf(act_log_stat);
 	vol_dcf(data_gen_id);
 	vol_dcf(io_frozen);
 	vol_dcf(ed_gen_id);
 	vol_dcf(io_stat);
 	vol_dcf(io_complete);
-	vol_dcf(io_pending); // BSR-1054
+	vol_dcf(io_pending);
 	vol_dcf(req_timing);
 	vol_dcf(peer_req_timing);
 	
@@ -1939,13 +1932,13 @@ void bsr_debugfs_device_cleanup(struct bsr_device *device)
 	bsr_debugfs_remove(&device->debugfs_minor);
 	bsr_debugfs_remove(&device->debugfs_vol_oldest_requests);
 	bsr_debugfs_remove(&device->debugfs_vol_act_log_extents);
-	bsr_debugfs_remove(&device->debugfs_vol_act_log_stat); // BSR-765
+	bsr_debugfs_remove(&device->debugfs_vol_act_log_stat);
 	bsr_debugfs_remove(&device->debugfs_vol_data_gen_id);
 	bsr_debugfs_remove(&device->debugfs_vol_io_frozen);
 	bsr_debugfs_remove(&device->debugfs_vol_ed_gen_id);
 	bsr_debugfs_remove(&device->debugfs_vol_io_stat);
 	bsr_debugfs_remove(&device->debugfs_vol_io_complete);
-	bsr_debugfs_remove(&device->debugfs_vol_io_pending); // BSR-1054
+	bsr_debugfs_remove(&device->debugfs_vol_io_pending);
 	bsr_debugfs_remove(&device->debugfs_vol_req_timing);
 	bsr_debugfs_remove(&device->debugfs_vol_peer_req_timing);
 	bsr_debugfs_remove(&device->debugfs_vol);
@@ -1963,7 +1956,7 @@ static int bsr_single_open_peer_device(struct file *file,
 	parent = file->f_path.dentry->d_parent;
 	if (!parent || !parent->d_inode)
 		goto out;
-	// BSR-935 fix deadlock between bsr_single_open() and debugfs_remove()
+	// fix deadlock between bsr_single_open() and debugfs_remove()
 	if (!bsr_inode_trylock(d_inode(parent)))
 		goto out;
 	if (!simple_positive(file->f_path.dentry))
@@ -2059,7 +2052,6 @@ static int bsr_version_open(struct inode *inode, struct file *file)
 	return single_open(file, bsr_version_show, NULL);
 }
 
-// BSR-875
 static int bsr_alloc_mem_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, bsr_alloc_mem_show, NULL);
@@ -2073,7 +2065,6 @@ static const struct file_operations bsr_version_fops = {
 	.release = single_release,
 };
 
-// BSR-875
 static const struct file_operations bsr_alloc_mem_fops = {
 	.owner = THIS_MODULE,
 	.open = bsr_alloc_mem_open,
@@ -2086,7 +2077,6 @@ static const struct file_operations bsr_alloc_mem_fops = {
  * from the module-load-failure path as well. */
 void bsr_debugfs_cleanup(void)
 {
-	// BSR-875
 	bsr_debugfs_remove(&bsr_debugfs_alloc_mem);
 	bsr_debugfs_remove(&bsr_debugfs_resources);
 	bsr_debugfs_remove(&bsr_debugfs_minors);
@@ -2118,7 +2108,6 @@ int __init bsr_debugfs_init(void)
 		goto fail;
 	bsr_debugfs_minors = dentry;
 
-	// BSR-875
 	dentry = debugfs_create_file("alloc_mem", 0444, bsr_debugfs_root, NULL, &bsr_alloc_mem_fops);
 	if (IS_ERR_OR_NULL(dentry))
 		goto fail;

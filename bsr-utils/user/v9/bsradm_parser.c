@@ -434,7 +434,6 @@ static void parse_global(void)
 			m_strtoll_range(yylval.txt, '1', "cmd-timeout-long", 0, 900);
 			global_options.cmd_timeout_long = atoi(yylval.txt);
 			break;
-			// BSR-1387
 		case TK_HOSTNAME:
 			EXP(TK_STRING);
 			global_options.hostname = yylval.txt;
@@ -582,7 +581,7 @@ static char *parse_option_value(struct field_def *field_def, bool no_prefix)
 	int token;
 	enum check_codes e;
 
-	// BSR-768 fix to not fill blank values with yes (or no)
+	// fix to not fill blank values with yes (or no)
 	token = yylex();
 	
 	if (!field_def->checked_in_postparse) {
@@ -682,7 +681,6 @@ static struct options parse_options(struct context_def *options_def)
 	return __parse_options(options_def, NULL, NULL);
 }
 
-// BSR-718
 static void insert_node_options_delegate(void *ctx)
 {
 	struct options *options = ctx;
@@ -696,7 +694,6 @@ static void insert_node_options_delegate(void *ctx)
 	value = parse_option_value(field_def, no_prefix);
 	insert_tail(options, new_opt((char *)field_def->name, value));
 }
-// BSR-718
 static void parse_res_options(struct options *res_options, struct options *node_options)
 {
 	*res_options = __parse_options(&resource_options_ctx, 
@@ -773,7 +770,6 @@ static void parse_address(struct names *on_hosts, struct d_address *address)
 	EXP(';');
 }
 
-// BSR-1409
 static void parse_groups(struct names *groups, char delimeter)
 {
 	char errstr[20];
@@ -849,7 +845,6 @@ static struct d_proxy_info *parse_proxy_section(void)
 		case TK_OUTSIDE:
 			parse_address(&proxy->on_hosts, &proxy->outside);
 			break;
-			// BSR-1514 
 		case TK_PUBLIC_INSIDE:
 			parse_address(&proxy->on_hosts, &proxy->public_inside);
 			break;
@@ -880,7 +875,7 @@ static struct d_proxy_info *parse_proxy_section(void)
 void parse_meta_disk(struct d_volume *vol)
 {
 #ifdef _LIN
-	// BSR-1055 do not remove '\' character if windows meta-disk
+	// do not remove '\' character if windows meta-disk
 	if (strcmp(vol->platform, "windows") == 0)
 		skip_unescape = 1;
 #endif
@@ -915,7 +910,6 @@ void parse_meta_disk(struct d_volume *vol)
 		}
 	}
 #ifdef _LIN
-	// BSR-1055
 	skip_unescape = 0;
 #endif
 }
@@ -927,7 +921,7 @@ static void check_minor_nonsense(const char *devname, const int explicit_minor, 
 #ifdef CONFIG_MULTI_PLATFORM
 	if (strcmp(platform, "linux") == 0) {
 		/* if devname is set, it starts with /dev/bsr */
-		// BSR-386 rename to be the same as name of major device due to pvcreate error
+		// rename to be the same as name of major device due to pvcreate error
 		if (only_digits(devname + 8)) {
 			int m = strtol(devname + 8, NULL, 10);
 			if (m == explicit_minor)
@@ -952,7 +946,7 @@ static void check_minor_nonsense(const char *devname, const int explicit_minor, 
 #else
 #ifdef _LIN
 	/* if devname is set, it starts with /dev/bsr */
-	// BSR-386 rename to be the same as name of major device due to pvcreate error
+	// rename to be the same as name of major device due to pvcreate error
 	if (only_digits(devname + 8)) {
 		int m = strtol(devname + 8, NULL, 10);
 		if (m == explicit_minor)
@@ -985,7 +979,7 @@ static void parse_device(struct names* on_hosts, struct d_volume *vol)
 
 	switch (yylex()) {
 	case TK_STRING:
-		// BSR-386 rename to be the same as name of major device due to pvcreate error
+		// rename to be the same as name of major device due to pvcreate error
 		if (!strncmp("bsr", yylval.txt, 3)) {
 			m_asprintf(&vol->device, "/dev/%s", yylval.txt);
 			free(yylval.txt);
@@ -993,7 +987,7 @@ static void parse_device(struct names* on_hosts, struct d_volume *vol)
 			vol->device = yylval.txt;
 #ifdef CONFIG_MULTI_PLATFORM
 		if (strcmp(vol->platform, "linux") == 0) {
-			// BSR-386 rename to be the same as name of major device due to pvcreate error
+			// rename to be the same as name of major device due to pvcreate error
 			if (strncmp("/dev/bsr", vol->device, 8)) {
 				err("%s:%d: Parse error: '%s', device name must start with /dev/bsr\n"
 					"\t(/dev/ is optional, but bsr is required)\n",
@@ -1012,7 +1006,7 @@ static void parse_device(struct names* on_hosts, struct d_volume *vol)
 		}
 #else
 #ifdef _LIN
-		// BSR-386 rename to be the same as name of major device due to pvcreate error
+		// rename to be the same as name of major device due to pvcreate error
 		if (strncmp("/dev/bsr", vol->device, 8)) {
 			err("%s:%d: Parse error: '%s', device name must start with /dev/bsr\n"
 			    "\t(/dev/ is optional, but bsr is required)\n",
@@ -1176,7 +1170,7 @@ int parse_volume_stmt(struct d_volume *vol, struct names* on_hosts, int token)
 		switch (token) {
 		case TK_STRING:
 			vol->disk = yylval.txt;
-			// DW-1451 Device name and disk name must be the same in Windows.
+			// Device name and disk name must be the same in Windows.
 #ifdef CONFIG_MULTI_PLATFORM
 			if (strcmp(vol->platform, "windows") == 0) {
 				if (vol->disk != NULL && vol->device != NULL && strcmp(vol->disk, vol->device) != 0){
@@ -1212,7 +1206,7 @@ int parse_volume_stmt(struct d_volume *vol, struct names* on_hosts, int token)
 		break;
 	case TK_DEVICE:
 		parse_device(on_hosts, vol);
-		// DW-1451 Device name and disk name must be the same in Windows.
+		// Device name and disk name must be the same in Windows.
 #ifdef CONFIG_MULTI_PLATFORM
 		if (strcmp(vol->platform, "windows") == 0) {
 			if (vol->disk != NULL && vol->device != NULL && strcmp(vol->disk, vol->device) != 0){
@@ -1346,7 +1340,6 @@ static void parse_host_section(struct d_resource *res,
 	fline = line;
 
 	host = calloc(1,sizeof(struct d_host_info));
-	// BSR-718
 	STAILQ_INIT(&host->node_options);
 	STAILQ_INIT(&host->volumes);
 	host->on_hosts = *on_hosts;
@@ -1412,7 +1405,6 @@ static void parse_host_section(struct d_resource *res,
 				check_upr("meta-disk statement", "%s:%s:meta-disk", res->name, h->name);
 			goto vol0stmt;
 			break;
-			// BSR-1433
 		case TK_PUBLIC_ADDRESS:
 			parse_address(on_hosts, &host->public_address);
 			range_check(R_PORT, "port", host->public_address.port);
@@ -1455,7 +1447,7 @@ static void parse_host_section(struct d_resource *res,
 			host->node_id = yylval.txt;
 			STAILQ_FOREACH(h, on_hosts, link)
 				check_upr("node-id statement", "%s:%s:node-id", res->name, h->name);
-			// BSR-1409 duplicate node ID comparisons are performed during post-parsing to handle exceptions within the same group.
+			// duplicate node ID comparisons are performed during post-parsing to handle exceptions within the same group.
 #if 0 
 			check_upr("node-id", "%s:%s", res->name, host->node_id);
 #endif
@@ -1463,20 +1455,19 @@ static void parse_host_section(struct d_resource *res,
 			break;
 		case TK_OPTIONS:
 			EXP('{');
-			// BSR-718
 			host->node_options = parse_options(&node_options_ctx);
 			break;
 		case TK_SKIP:
 			parse_skip();
 			break;
-		// BSR-859 parsing node name from show output, set to node_name of host.
+		// parsing node name from show output, set to node_name of host.
 		// this is necessary to know that the node name has changed.
 		case TK_NODE_NAME:
 			EXP(TK_STRING);
 			host->node_name = yylval.txt;
 			EXP(';');
 			break;
-		// BSR-1409 create a group and set up a host for the group
+		// create a group and set up a host for the group
 		case TK_GROUP:
 			EXP(TK_STRING);
 			bool already_group = false;
@@ -1548,7 +1539,6 @@ void parse_stacked_section(struct d_resource* res)
 	fline = line;
 
 	host = calloc(1, sizeof(struct d_host_info));
-	// BSR-718
 	STAILQ_INIT(&host->node_options);
 	STAILQ_INIT(&host->on_hosts);
 	STAILQ_INIT(&host->volumes);
@@ -1731,7 +1721,6 @@ static struct hname_address *parse_hname_address_pair(struct path *path, int pre
 		ha->name = "_remote_host";
 		path->connect_to = &ha->address;
 		goto parse_address;
-	// BSR-1409
 	case TK_GROUP:
 		break;
 	default:
@@ -1741,7 +1730,6 @@ static struct hname_address *parse_hname_address_pair(struct path *path, int pre
 	}
 
 	EXP(TK_STRING);
-	// BSR-1409
 	if(prev_token == TK_GROUP)
 		ha->group = yylval.txt;
 	else 
@@ -1764,11 +1752,9 @@ static struct hname_address *parse_hname_address_pair(struct path *path, int pre
 		if (token == TK_VIA) {
 			EXP(TK_PROXY);
 			ha->proxy = parse_proxy_section();
-			// BSR-1409
 			if(prev_token == TK_GROUP)
 				ha->proxy->group = ha->group;
 		} 
-		// BSR-1433
 		else if (token == TK_PUBLIC_ADDRESS) {
             __parse_address(&ha->public_address);
             path->connect_to = &ha->public_address;
@@ -1779,7 +1765,6 @@ static struct hname_address *parse_hname_address_pair(struct path *path, int pre
 	case TK_VIA:
 		EXP(TK_PROXY);
 		ha->proxy = parse_proxy_section();
-		// BSR-1409
 		if(prev_token == TK_GROUP)
 			ha->proxy->group = ha->group;
 		break;
@@ -1850,7 +1835,6 @@ static struct d_host_info *parse_peer_node_id(void)
 	struct d_host_info *host;
 
 	host = calloc(1,sizeof(struct d_host_info));
-	// BSR-718
 	STAILQ_INIT(&host->node_options);
 	STAILQ_INIT(&host->volumes);
 	STAILQ_INIT(&host->on_hosts);
@@ -1901,7 +1885,7 @@ static struct path *path0(struct connection *conn)
 	return path;
 }
 
-static struct path *parse_path()
+static struct path *parse_path(enum pr_flags flags)
 {
 	struct path *path;
 	int hosts_or_group = 0, token;
@@ -1924,7 +1908,6 @@ static struct path *parse_path()
 				config_valid = 0;
 			}
 			break;
-		// BSR-1409 
 		case TK_GROUP:
 			insert_tail(&path->hname_address_pairs, parse_hname_address_pair(path, token));
 			if (++hosts_or_group >= 3) {
@@ -1932,6 +1915,18 @@ static struct path *parse_path()
 				    config_file, fline);
 				config_valid = 0;
 			}
+			break;
+		case TK_DISABLE_IP_VERIFICATION:
+			/* an observed driver value, not a path option.
+			 * The configurable option remains in the global section.
+			 */
+			if (!(flags & PARSE_FOR_ADJUST))
+				pe_expected_got("host | } (disable-ip-verification belongs in global)", token);
+			token = yylex();
+			if (token != TK_YES && token != TK_NO &&
+			    !(token == TK_STRING && !strcmp(yylval.txt, "unknown")))
+				pe_expected_got("yes | no | unknown", token);
+			EXP(';');
 			break;
 		case '}':
 			return path;
@@ -1978,7 +1973,6 @@ static struct connection *parse_connection(enum pr_flags flags)
 				config_valid = 0;
 			}
 			break;
-			// BSR-1409
 		case TK__PEER_NODE_GROUP:
 			EXP(TK_STRING);
 			group = yylval.txt;
@@ -1986,7 +1980,7 @@ static struct connection *parse_connection(enum pr_flags flags)
 				conn->peer->group = group;
 			EXP(';');
 			break;
-			// BSR-1409 if the address is not set in the connection section, it will be set later by parse_hname_address_from_group_pair().
+			// if the address is not set in the connection section, it will be set later by parse_hname_address_from_group_pair().
 		case TK_GROUP:
 			path = path0(conn);
 			insert_tail(&path->hname_address_pairs, parse_hname_address_pair(path, token));
@@ -1999,7 +1993,7 @@ static struct connection *parse_connection(enum pr_flags flags)
 		case TK__PEER_NODE_ID:
 			conn->peer = parse_peer_node_id();
 			break;
-		// BSR-859 parsing peer node name from show output, set to node_name of peer host.
+		// parsing peer node name from show output, set to node_name of peer host.
 		// this is necessary to know that the peer node name has changed.
 		case TK__PEER_NODE_NAME:
 			EXP(TK_STRING);
@@ -2035,7 +2029,7 @@ static struct connection *parse_connection(enum pr_flags flags)
 			EXP(';');
 			break;
 		case TK_PATH:
-			insert_tail(&conn->paths, parse_path());
+			insert_tail(&conn->paths, parse_path(flags));
 			break;
 		case '}':
 			if (STAILQ_EMPTY(&conn->paths) && !(flags & PARSE_FOR_ADJUST)) {
@@ -2067,7 +2061,6 @@ void parse_connection_mesh(struct d_resource *res, enum pr_flags flags)
 		case TK_HOSTS:
 			parse_hosts(&mesh->hosts, ';');
 			break;
-		// BSR-1409
 		case TK_GROUPS:
 			parse_groups(&mesh->groups, ';');
 			break;
@@ -2109,19 +2102,16 @@ struct d_resource* parse_resource(char* res_name, enum pr_flags flags)
 	STAILQ_INIT(&res->volumes);
 	STAILQ_INIT(&res->connections);
 	STAILQ_INIT(&res->all_hosts);
-	// BSR-1409
 	STAILQ_INIT(&res->all_groups);
 	STAILQ_INIT(&res->net_options);
 	STAILQ_INIT(&res->disk_options);
 	STAILQ_INIT(&res->pd_options);
 	STAILQ_INIT(&res->res_options);
-	// BSR-718
 	STAILQ_INIT(&res->node_options);
 	STAILQ_INIT(&res->startup_options);
 	STAILQ_INIT(&res->handlers);
 	STAILQ_INIT(&res->proxy_options);
 	STAILQ_INIT(&res->proxy_plugins);
-	// BSR-1635
 	STAILQ_INIT(&res->userdata);
 	STAILQ_INIT(&res->meshes);
 	res->name = res_name;
@@ -2182,7 +2172,7 @@ struct d_resource* parse_resource(char* res_name, enum pr_flags flags)
 				struct d_volume *vol = volume0(&res->volumes, NULL);
 				vol->disk = yylval.txt;
 				vol->parsed_disk = 1;
-#ifdef _WIN   // DW-1451 Device name and disk name must be the same in Windows. 			
+#ifdef _WIN   // Device name and disk name must be the same in Windows.
 				if (vol->disk != NULL && vol->device != NULL && strcmp(vol->disk, vol->device) != 0){
 					err("The device(%s) and disk(%s) letters must be the same. Please check again.\n", vol->device, vol->disk);
 					exit(E_CONFIG_INVALID);
@@ -2243,7 +2233,6 @@ struct d_resource* parse_resource(char* res_name, enum pr_flags flags)
 		case TK_OPTIONS:
 			check_upr("resource options section", "%s:res_options", res->name);
 			EXP('{');
-			// BSR-718
 			parse_res_options(&options, &res->node_options);
 			STAILQ_CONCAT(&res->res_options, &options);
 			break;
@@ -2257,7 +2246,6 @@ struct d_resource* parse_resource(char* res_name, enum pr_flags flags)
 			res->template = template_file(res_name);
 			break;
 		case TK_USERDATA:
-			// BSR-1635
 			check_upr("userdata section", "%s:userdata", res->name);
 			res->userdata = parse_userdata();
 			break;

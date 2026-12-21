@@ -67,6 +67,8 @@ bsr_buildtag.c:
 	echo -e "const char *bsr_buildtag(void)\n{";				\
 	if test -e ../../../.git && GITHEAD=$$(git rev-parse HEAD); then		\
 		echo -e "\treturn \"$(PACKAGE_VERSION) GIT-hash: $${GITHEAD:0:7}\"";		\
+	elif grep -q '^#define BUILD_VERSION ' $@ 2>/dev/null; then	\
+		echo -e "\treturn \"$(PACKAGE_VERSION) (source archive)\"";	\
 	elif ! test -e $@ ; then						\
 		echo >&2 "$@ not found.";					\
 		test -e ../../../.git &&						\

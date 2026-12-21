@@ -91,7 +91,7 @@ static bool traverse_chunk_tree(struct file *fd, uint64_t node_offset, PVOLUME_B
                       kptr.key.type,
                       (unsigned long long)le64_to_cpu(kptr.key.offset));
             
-            // BSR-1584 Fast sync for internal nodes is not validated yet; unsupported path.
+            // Fast sync for internal nodes is not validated yet; unsupported path.
             // Abort traversal here to avoid unverified internal node fast sync handling.
             // TODO: Remove this early abort once internal node fast sync logic is verified.
             bsr_err(151, BSR_LC_BITMAP, NO_OBJECT,
@@ -177,7 +177,6 @@ static void set_bitmap(uint8_t *bitmap_buf, uint64_t offset)
 }
 
 /* 
- * BSR-1574
  * ---- Logical -> Physical mapping based on sys_chunk_array ----
  * Parse the superblock's sys_chunk_array (repeating key + chunk)
  * Find the chunk that contains the given logical (bytenr) and compute the physical offset.
@@ -342,7 +341,6 @@ next_item:
 }
 
 /* 
- * BSR-1574
  * Tree block (header) validation helper: btrfs_header has no magic field.
  * Only the superblock has a magic, so tree block validation is performed by
  * checking bytenr / level / nritems ranges.
@@ -392,7 +390,7 @@ PVOLUME_BITMAP_BUFFER read_btrfs_bitmap(struct file *fd, struct btrfs_super_bloc
 	memset(bitmap_buf->Buffer, 0, bitmap_buf->BitmapSize);
 
 
-    // BSR-1574 attempt a direct read (already a physical offset)
+    // attempt a direct read (already a physical offset)
     if (chunk_root_offset < device_bytes) {
         if (bsr_read_data(fd, &header, sizeof(header), chunk_root_offset) >= 0 &&
             bsr_validate_tree_block(&header, chunk_root_offset)) {
@@ -412,7 +410,7 @@ PVOLUME_BITMAP_BUFFER read_btrfs_bitmap(struct file *fd, struct btrfs_super_bloc
         need_mapping = true;
     }
 
-    // BSR-1574 Try sys_chunk_array-based mapping (if direct read failed or was outside device range)
+    // Try sys_chunk_array-based mapping (if direct read failed or was outside device range)
     if (need_mapping) {
         uint64_t phys_tmp;
         if (map_logical_from_sys_chunk_array(btrfs_sb, chunk_root_offset, &phys_tmp)) {
@@ -437,14 +435,14 @@ PVOLUME_BITMAP_BUFFER read_btrfs_bitmap(struct file *fd, struct btrfs_super_bloc
         return NULL;
     }
 
-    // BSR-1407 set up a bitmap for a super block
+    // set up a bitmap for a super block
     set_bitmap(bitmap_buf->Buffer, BTRFS_SUPER_BLOCK_OFFSET);
     if(device_bytes >= BTRFS_FIRST_COPY_SUPER_BLOCK_OFFSET + sizeof(struct btrfs_super_block))
         set_bitmap(bitmap_buf->Buffer, BTRFS_FIRST_COPY_SUPER_BLOCK_OFFSET);
     if(device_bytes >= BTRFS_SECOND_COPY_SUPER_BLOCK_OFFSET + sizeof(struct btrfs_super_block))
         set_bitmap(bitmap_buf->Buffer, BTRFS_SECOND_COPY_SUPER_BLOCK_OFFSET);
 
-    // BSR-1574 Chunk tree traversal using physical offset
+    // Chunk tree traversal using physical offset
     if (!traverse_chunk_tree(fd, physical_root, bitmap_buf)) {
         bsr_err(133, BSR_LC_BITMAP, NO_OBJECT,
                 "Failed to traverse chunk tree at physical=%llu (logical=%llu)",

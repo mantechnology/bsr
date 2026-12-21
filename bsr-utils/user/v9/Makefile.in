@@ -53,7 +53,7 @@ SHELL=/bin/bash
 # variables meant to be overridden from the make command line
 DESTDIR ?= /
 
-# DW-1719: Detect os
+# Detect os
 is_win32 =
 
 
@@ -80,8 +80,6 @@ ifdef is_win32
 	endif
 	CFLAGS += $(EXTRA_CFLAGS)
 	
-	# BSR-1002
-	# BSR-1378
 	LDLIBS += -liphlpapi -lpsapi
 else
 # _LIN
@@ -95,7 +93,7 @@ endif
 
 bsradm-obj = bsradm_scanner.o bsradm_parser.o bsradm_postparse.o \
 	      bsradm_main.o bsradm_adjust.o bsradm_dump.o bsrtool_common.o \
-	      bsradm_usage_cnt.o bsr_buildtag.o registry.o config_flags.o \
+	      bsradm_metadata.o bsr_buildtag.o registry.o config_flags.o \
 	      libgenl.o bsr_nla.o shared_tool.o shared_main.o shared_parser.o
 
 bsrsetup-obj = libgenl.o registry.o bsrsetup.o bsrtool_common.o \
@@ -127,7 +125,6 @@ bsrsetup: $(bsrsetup-obj)
 	$(LINK.c) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 bsrmeta: $(bsrmeta-obj)
-	# BSR-1378
 	$(LINK.c) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 clean:
@@ -142,6 +139,7 @@ distclean: clean
 install:
 	install -d $(DESTDIR)$(sbindir)
 	install -d $(DESTDIR)$(localstatedir)/lib/bsr
+	install -d $(DESTDIR)$(localstatedir)/log/bsr
 	install -d $(DESTDIR)$(localstatedir)/lock
 	if getent group haclient > /dev/null 2> /dev/null ; then	\
 		install -g haclient -m 4750 bsrsetup $(DESTDIR)$(sbindir) ;	\
@@ -165,7 +163,7 @@ uninstall:
 	rm -f $(DESTDIR)/sbin/{bsrsetup,bsradm,bsrmeta}
 
 spell:
-	for f in bsradm_adjust.c bsradm_main.c bsradm_parser.c bsradm_usage_cnt.c bsrmeta.c bsrsetup.c bsrtool_common.c; do \
+	for f in bsradm_adjust.c bsradm_main.c bsradm_parser.c bsradm_metadata.c bsrmeta.c bsrsetup.c bsrtool_common.c; do \
 	 	aspell --save-repl --dont-backup --personal=./../documentation/aspell.en.per check $$f; \
 	done
 

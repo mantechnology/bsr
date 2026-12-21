@@ -37,8 +37,8 @@
 
 // #define SENDBUF_TRACE // trace send buffring 
 
-#define IDX_STREAM 2 // BSR-12 for classification of Data and Control Stream.
-// BSR-12 send buffer event flag for linux
+#define IDX_STREAM 2 // for classification of Data and Control Stream.
+// send buffer event flag for linux
 #define SEND_BUF_KILLACK 1
 #define SEND_BUF_START 2
 #define RING_BUF_EVENT 3
@@ -69,7 +69,6 @@ struct ring_buffer {
 #ifdef SENDBUF_TRACE
 	struct list_head send_req_list;
 #endif
-	// BSR-571
 	enum bsr_packet last_send_cmd;
 	uint32_t packet_cnt[P_MAY_IGNORE];
 	uint64_t packet_size[P_MAY_IGNORE];
@@ -95,7 +94,6 @@ struct _buffering_attr {
 	bool quit;
 };
 
-// BSR-571
 struct send_buf_packet_info {
 	enum bsr_packet cmd;
 	uint32_t size;

@@ -1,4 +1,3 @@
-// BSR-1521
 /*
  * Check if blk_queue_write_cache() takes only one parameter (struct request_queue *q).
  *

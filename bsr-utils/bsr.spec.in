@@ -30,15 +30,13 @@
 %bcond_without sbinsymlinks
 # --with xen is ignored on any non-x86 architecture
 %bcond_without xen
-%bcond_without bsrmon
-%bcond_without bsrcon
 %ifnarch %{ix86} x86_64
 %global _without_xen --without-xen
 %endif
 
 Name: bsr
 Summary: BSR driver for Linux
-Version: 1.7.13.2
+Version: 1.7.16.0
 # do not modify Release field
 Release: 1@RPM_DIST_TAG@
 %global tarball_version %(echo "%{version}" | sed -e "s,%{?dist}$,,")
@@ -58,12 +56,6 @@ Requires: bsr-xen = %{version}
 %if %{with udev}
 Requires: bsr-udev = %{version}
 BuildRequires: udev
-%endif
-%if %{with bsrmon}
-BuildRequires: gcc-c++
-%endif
-%if %{with bsrcon}
-BuildRequires: gcc-c++
 %endif
 %if %{with bashcompletion}
 Requires: bsr-bash-completion = %{version}
@@ -117,12 +109,6 @@ This packages includes the BSR administration tools.
 %{_sbindir}/bsrsetup
 %{_sbindir}/bsradm
 %{_sbindir}/bsrmeta
-%if %{with bsrmon}
-%{_sbindir}/bsrmon
-%endif
-%if %{with bsrcon}
-%{_sbindir}/bsrcon
-%endif
 %if "%{initscripttype}" == "sysv"
 %{_initddir}/bsr
 %endif
@@ -144,9 +130,7 @@ This packages includes the BSR administration tools.
 %dir %{_var}/lib/bsr
 %ghost %dir %{_var}/run/bsr
 
-# BSR-802 create perf log directory when bsr-utils rpm install
 %dir %{_var}/log/bsr
-%dir %{_var}/log/bsr/perfmon
 
 %defattr(-,root,root,-)
 %if "%{initscripttype}" == "systemd"
@@ -164,9 +148,6 @@ This packages includes the BSR administration tools.
 %{_mandir}/man8/bsradm-*
 %{_mandir}/man5/bsr.conf-*
 %{_mandir}/man8/bsrmeta-*
-%if %{with bsrmon}
-%{_mandir}/man8/bsrmon-*
-%endif
 %endif
 %doc scripts/bsr.conf.example
 %doc COPYING
@@ -241,8 +222,7 @@ autoconf
     %{?_without_manual} \
     --with-initdir=%{_initddir} \
     %{?_tmpfilesdir:--with-tmpfilesdir=%{_tmpfilesdir}} \
-    --with-initscripttype=%{initscripttype} \
-    %{?_without_bsrmon}
+    --with-initscripttype=%{initscripttype}
 make %{?_smp_mflags}
 
 %install
@@ -278,9 +258,6 @@ for f in bsr bsradm bsrmeta bsrsetup; do
     ln -sf $f-8.4.8.gz %{_mandir}/man8/$f.8.gz
 done
 ln -sf bsr.conf-8.4.5.gz %{_mandir}/man5/bsr.conf.5.gz
-%if %{with bsrmon}
-ln -sf bsrmon-9.0.8.gz %{_mandir}/man8/bsrmon.8.gz
-%endif
 %endif
 %if %{without udev}
 for i in `seq 0 15` ; do
@@ -293,7 +270,6 @@ for f in bsr bsradm bsrmeta bsrsetup; do
     rm -f %{_mandir}/man8/$f.8.gz
 done
 rm -f %{_mandir}/man5/bsr.conf.5.gz
-rm -f %{_mandir}/man8/bsrmon.8.gz
 %if "%{initscripttype}" == "systemd"
 %systemd_preun bsr.service
 %endif
@@ -304,7 +280,7 @@ if [ $1 -eq 0 ]; then
 fi
 %endif
 
-# BSR-971 remove bsr modules before uninstall
+# remove bsr modules before uninstall
 lsmod | grep bsr > /dev/null 2>&1
 if [ $? -eq 0 ]; then
     rmmod bsr
@@ -317,6 +293,33 @@ fi
 
 
 %changelog
+* Mon Dec 7 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.16.0
+- New upstream release.
+
+* Fri Nov 20 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.15.1
+- New upstream release.
+
+* Tue Nov 17 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.15.0
+- New upstream release.
+
+* Wed Oct 21 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.5
+- New upstream release.
+
+* Mon Oct 19 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.4
+- New upstream release.
+
+* Thu Oct 15 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.3
+- New upstream release.
+
+* Tue Oct 13 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.2
+- New upstream release.
+
+* Wed Oct 7 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.1
+- New upstream release.
+
+* Mon Sep 21 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.14.0
+- New upstream release.
+
 * Mon Aug 24 2026 Mantech Solution Inc. <bsr@mantech.co.kr> - 1.7.13.2
 - New upstream release.
 

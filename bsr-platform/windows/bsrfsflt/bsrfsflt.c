@@ -116,9 +116,7 @@ CONST FLT_OPERATION_REGISTRATION Callbacks[] = {
 		bsrlockPreOperation,
 		bsrlockPostOperation },
 
-		// BSR-1152
 #if 0
-		// DW-1868
 		{ IRP_MJ_QUERY_VOLUME_INFORMATION,
 		0,
 		bsrlockPreOperation,
@@ -523,7 +521,7 @@ Return Value:
 
     UNREFERENCED_PARAMETER( RegistryPath );
 
-	// BSR-511 failure handling in safe mode
+	// failure handling in safe mode
 	if (*InitSafeBootMode > 0) {
 		//1 :SAFEBOOT_MINIMAL
 		//2 :SAFEBOOT_NETWORK
@@ -612,7 +610,6 @@ Return Value:
 #include <fltkernel.h>
 #include <ntdddisk.h>  
 
-// BSR-1468
 NTSTATUS GetPartitionSizeFromVolume(
     _In_ PFLT_VOLUME Volume,
     _Out_ ULONGLONG *PartitionSize
@@ -716,7 +713,7 @@ Return Value:
 {
     UNREFERENCED_PARAMETER( CompletionContext );
 
-	// DW-1461 fsctl lock requested by bsr may fail due to bsrlock. make bypass operation executed in kernel mode.
+	// fsctl lock requested by bsr may fail due to bsrlock. make bypass operation executed in kernel mode.
 	if (Data->RequestorMode == KernelMode)
 		return FLT_PREOP_SUCCESS_WITH_CALLBACK;
 
@@ -764,7 +761,7 @@ Return Value:
                 CustomBsrLog("%s, current fs size : %llubyte, fs extend size : %llubyte, partition size : %llubyte, fs sector size : %ubyte", 
                   __FUNCTION__ , currentFsSize, extendSize, partitionSize, sectorSize);
                 if(partitionSize != 0 && extendSize == partitionSize && currentFsSize != extendSize) {
-                  // BSR-1468 resize bsr only when the file system size is equal to the partition size.
+                  // resize bsr only when the file system size is equal to the partition size.
                   callBsrResize = STATUS_SUCCESS;
                 }
               } else {
@@ -785,7 +782,7 @@ Return Value:
 			}
 			break;
 		}
-		// BSR-1152 restore because the VSS operates abnormally due to modifications that prevent volume expansion/shrinkage. 
+		// restore because the VSS operates abnormally due to modifications that prevent volume expansion/shrinkage.
 #if 0
 		case IRP_MJ_QUERY_VOLUME_INFORMATION:
 		{
@@ -797,7 +794,7 @@ Return Value:
 			if (NT_SUCCESS(status) &&
 				isProtectedVolume(pDiskDev))
 			{
-				// DW-1868 set up STAUS_ACCESS_DENIED for the IRP_MJ_QUERY_VOLUME_INFORMATION code to prevent the use of volume expansion/shrinkage 
+				// set up STAUS_ACCESS_DENIED for the IRP_MJ_QUERY_VOLUME_INFORMATION code to prevent the use of volume expansion/shrinkage
 				Data->IoStatus.Status = STATUS_ACCESS_DENIED;
 				Data->IoStatus.Information = 0;
 

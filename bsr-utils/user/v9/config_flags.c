@@ -641,6 +641,86 @@ static bool put_string(struct context_def *ctx, struct field_def *field,
 	return true;
 }
 
+/* Only the quoted body emitted by bsradm is accepted, so show can safely
+ * embed it in a userdata section. Keep tokens within the config scanner's
+ * existing quoted-string limits. */
+static void userdata_skip_space(const char **value)
+{
+	while (**value == ' ' || **value == '\t' ||
+	       **value == '\r' || **value == '\n')
+		++*value;
+}
+
+static bool userdata_quoted_token(const char **value)
+{
+	const char *p = *value;
+	unsigned int len = 0;
+
+	if (*p++ != '"')
+		return false;
+	while (*p && *p != '"') {
+		if (*p == '\n')
+			return false;
+		if (*p == '\\') {
+			++p;
+			/* The config scanner does not support escaped quotes. */
+			if (!*p || *p == '"' || *p == '\n')
+				return false;
+		}
+		if (++len > 255)
+			return false;
+		++p;
+	}
+	if (*p != '"')
+		return false;
+	*value = p + 1;
+	return true;
+}
+
+bool userdata_is_valid(const char *value)
+{
+	unsigned int depth = 0;
+
+	if (strlen(value) >= BSR_USERDATA_SIZE)
+		return false;
+	for (;;) {
+		userdata_skip_space(&value);
+		if (!*value)
+			return depth == 0;
+		if (*value == '}') {
+			if (!depth)
+				return false;
+			--depth;
+			++value;
+			continue;
+		}
+		if (!userdata_quoted_token(&value))
+			return false;
+		userdata_skip_space(&value);
+		if (*value == '{') {
+			++depth;
+			++value;
+			continue;
+		}
+		if (*value == '"') {
+			if (!userdata_quoted_token(&value))
+				return false;
+			userdata_skip_space(&value);
+		}
+		if (*value++ != ';')
+			return false;
+	}
+}
+
+static bool put_userdata(struct context_def *ctx, struct field_def *field,
+			 struct msg_buff *msg, const char *value)
+{
+	assert(type_of_field(ctx, field) == NLA_NUL_STRING);
+	if (!userdata_is_valid(value))
+		return false;
+	return nla_put_string(msg, field->nla_type, value) == 0;
+}
+
 static int string_usage(struct field_def *field, char *str, int size)
 {
         return snprintf(str, size,"[--%s=<str>]",
@@ -695,7 +775,6 @@ static enum check_codes string_check(struct field_def *field, const char *value)
 			return CC_STR_TOO_LONG;
 	}
 
-	// BSR-838
 	if (field->u.s.is_ratio) {
 		char data[BSR_RATIO_LENGTH_MAX] = { 0, };
 		int repl_ratio, resync_ratio, ret;
@@ -748,6 +827,16 @@ struct field_class fc_string = {
 	.is_equal = string_is_equal,
 	.get = get_string,
 	.put = put_string,
+	.usage = string_usage,
+	.describe_xml = string_describe_xml,
+	.check = string_check,
+};
+
+static struct field_class fc_userdata = {
+	.is_default = string_is_default,
+	.is_equal = string_is_equal,
+	.get = get_string,
+	.put = put_userdata,
 	.usage = string_usage,
 	.describe_xml = string_describe_xml,
 	.check = string_check,
@@ -833,7 +922,6 @@ const char *on_io_error_map[] = {
 	[EP_PASS_ON] = "pass_on",
 	[EP_CALL_HELPER] = "call-local-io-error",
 	[EP_DETACH] = "detach",
-	//DW-1755
 	[EP_PASSTHROUGH] = "passthrough",
 
 };
@@ -879,7 +967,6 @@ const char *on_no_data_map[] = {
 	[OND_SUSPEND_IO] = "suspend-io",
 };
 
-// DW-1925
 const char *on_req_write_congestion_map[] = {
 	[ORWC_DISCONNECT] = "disconnect",
 	[ORWC_BLOCK] = "block",
@@ -969,7 +1056,7 @@ const struct en_map quorum_map[] = {
 	{ "ping-int", NUMERIC(ping_int, PING_INT),					\
           .unit = "seconds" },								\
 	{ "sndbuf-size", NUMERIC(sndbuf_size, SNDBUF_SIZE),				\
-	/* // DW-1421 set implicit_clamp to true to avoid numeric_check */				\
+	/* set implicit_clamp to true to avoid numeric_check */				\
           .unit = "bytes", .implicit_clamp = true },								\
 	{ "rcvbuf-size", NUMERIC(rcvbuf_size, RCVBUF_SIZE),				\
           .unit = "bytes" },								\
@@ -986,14 +1073,13 @@ const struct en_map quorum_map[] = {
           .unit = "1/10 seconds" },							\
 	{ "data-integrity-alg", STRING(integrity_alg) },				\
 	{ "tcp-cork", BOOLEAN(tcp_cork, TCP_CORK) },					\
-	/* BSR-1618 */				\
 	{ "tcp_ack_timeout", NUMERIC(tcp_ack_timeout, TCP_ACK_TIMEOUT),			\
           .unit = "seconds" },	\
 	{ "on-congestion", ENUM(on_congestion, ON_CONGESTION) },			\
 	{ "congestion-fill", NUMERIC(cong_fill, CONG_FILL),				\
           .unit = "bytes" },								\
 	{ "congestion-extents", NUMERIC(cong_extents, CONG_EXTENTS) },			\
-	/* BSR-839 implement congestion-highwater */ \
+	/* implement congestion-highwater */ \
 	{ "congestion-highwater", NUMERIC(cong_highwater, CONG_HIGHWATER) },			\
 	{ "csums-alg", STRING(csums_alg) },						\
 	{ "csums-after-crash-only", BOOLEAN(csums_after_crash_only,			\
@@ -1019,8 +1105,8 @@ struct context_def net_options_ctx = {
 	.nla_type = BSR_NLA_NET_CONF,
 	.fields = {
 		CHANGEABLE_NET_OPTIONS,
-		{ "peer-node-name", STRING(peer_node_name)}, // BSR-859
-		{ "peer-node-group", STRING(peer_node_group)}, // BSR-1409
+		{ "peer-node-name", STRING(peer_node_name)},
+		{ "peer-node-group", STRING(peer_node_group)},
 		{ } },
 };
 
@@ -1029,7 +1115,7 @@ struct context_def primary_cmd_ctx = {
 	.nla_type = BSR_NLA_SET_ROLE_PARMS,
 	.fields = {
 		{ "force", FLAG(assume_uptodate) },
-		{ "full-sync", FLAG(full_sync), .argument_is_optional = true },	// BSR-1549
+		{ "full-sync", FLAG(full_sync), .argument_is_optional = true },
 		{ "no-handler", FLAG(no_role_handler) },
 		{ } },
 };
@@ -1039,8 +1125,9 @@ struct context_def primary_adm_cmd_ctx = {
 	.nla_type = BSR_NLA_SET_ROLE_PARMS,
 	.fields = {
 		{ "force", FLAG(assume_uptodate) },
-		{ "skip-check-fs", .argument_is_optional = true },	// BSR-823	
-		{ "full-sync-on-fail", .argument_is_optional = true },	// BSR-1549
+        { "check-fs-timeout" },
+		{ "skip-check-fs", .argument_is_optional = true },
+		{ "full-sync-on-fail", .argument_is_optional = true },
 		{ "no-handler", FLAG(no_role_handler) },
 		{ } },
 };
@@ -1074,7 +1161,7 @@ struct context_def attach_cmd_ctx = {
 		{ "size", NUMERIC(disk_size, DISK_SIZE),
 		  .unit = "bytes" },
 		CHANGEABLE_DISK_OPTIONS,
-		{ "force", FLAG(force_attach) }, // BSR-1648
+		{ "force", FLAG(force_attach) },
 		/* { "*", STRING(backing_dev) }, */
 		/* { "*", STRING(meta_dev) }, */
 		/* { "*", NUMERIC(meta_dev_idx, MINOR_NUMBER) }, */
@@ -1096,8 +1183,8 @@ struct context_def new_peer_cmd_ctx = {
 	.fields = {
 		{ "transport", STRING(transport_name) },
 		CHANGEABLE_NET_OPTIONS,
-		{ "peer-node-name", STRING(peer_node_name)}, // BSR-859
-		{ "peer-node-group", STRING(peer_node_group)}, // BSR-1409
+		{ "peer-node-name", STRING(peer_node_name)},
+		{ "peer-node-group", STRING(peer_node_group)},
 		{ } },
 };
 
@@ -1128,7 +1215,6 @@ struct context_def show_net_options_ctx = {
 		{ } },
 };
 
-// BSR-859
 struct context_def adjust_net_options_ctx = {
 	NLA_POLICY(net_conf),
 	.nla_type = BSR_NLA_NET_CONF,
@@ -1136,7 +1222,7 @@ struct context_def adjust_net_options_ctx = {
 		{ "transport", STRING(transport_name) },
 		CHANGEABLE_NET_OPTIONS,
 		{ "peer-node-name", STRING(peer_node_name)},
-		{ "peer-node-group", STRING(peer_node_group)}, // BSR-1409
+		{ "peer-node-group", STRING(peer_node_group)},
 		{ } },
 };
 
@@ -1161,46 +1247,59 @@ struct context_def resize_cmd_ctx = {
 		{ } },
 };
 
+#define RESOURCE_OPTIONS \
+		{ "cpu-mask", STRING(cpu_mask) }, \
+		{ "on-no-data-accessible", ENUM(on_no_data, ON_NO_DATA) }, \
+		/* auto-promote disable */ \
+		/*{ "auto-promote", BOOLEAN(auto_promote, AUTO_PROMOTE) },*/ \
+		{ "peer-ack-window", NUMERIC(peer_ack_window, PEER_ACK_WINDOW), .unit = "bytes" }, \
+		{ "peer-ack-delay", NUMERIC(peer_ack_delay, PEER_ACK_DELAY), \
+			.unit = "milliseconds" }, \
+		{ "twopc-timeout", NUMERIC(twopc_timeout, TWOPC_TIMEOUT), .unit = "1/10 seconds" }, \
+		{ "twopc-retry-timeout", NUMERIC(twopc_retry_timeout, TWOPC_RETRY_TIMEOUT), \
+			.unit = "1/10 seconds" }, \
+		/* auto-promote disable */ \
+		/*{ "auto-promote-timeout", NUMERIC(auto_promote_timeout, AUTO_PROMOTE_TIMEOUT), \
+			.unit = "1/10 seconds" },*/ \
+		{ "max-io-depth", NUMERIC(nr_requests, NR_REQUESTS) }, \
+		{ "quorum", ENUM_NUM(quorum, QUORUM, 1, BSR_PEERS_MAX) }, \
+		{ "on-no-quorum", ENUM(on_no_quorum, ON_NO_QUORUM) }, \
+		/* number and size of request objects can be set */ \
+		{ "max-req-write-count", NUMERIC(max_req_write_cnt, MAX_REQ_WRITE_CNT) }, \
+		{ "on-req-write-congestion", ENUM(on_req_write_congestion, ON_REQ_WRITE_CONGESTION) }, \
+		/* set buffer size to improve local write performance during asynchronous replication */ \
+		{ "accelbuf-size", NUMERIC(accelbuf_size, ACCELBUF_SIZE), .unit = "bytes" }, \
+		/* accelbuf sets the applied write size because it aims to improve the local write performance of small unit writes */ \
+		{ "max-accelbuf-blk-size", NUMERIC(max_accelbuf_blk_size, MAX_ACCELBUF_BLK_SIZE), .unit = "bytes" }, \
+		{ "persist-role", BOOLEAN(persist_role, PERSIST_ROLE) }
+
 struct context_def resource_options_ctx = {
 	NLA_POLICY(res_opts),
 	.nla_type = BSR_NLA_RESOURCE_OPTS,
 	.fields = {
-		{ "cpu-mask", STRING(cpu_mask) },
-		{ "on-no-data-accessible", ENUM(on_no_data, ON_NO_DATA) },
-		// BSR-465 auto-promote disable
-		/*{ "auto-promote", BOOLEAN(auto_promote, AUTO_PROMOTE) },*/
-		{ "peer-ack-window", NUMERIC(peer_ack_window, PEER_ACK_WINDOW), .unit = "bytes" },
-		{ "peer-ack-delay", NUMERIC(peer_ack_delay, PEER_ACK_DELAY),
-			.unit = "milliseconds" },
-		{ "twopc-timeout", NUMERIC(twopc_timeout, TWOPC_TIMEOUT), .unit = "1/10 seconds" },
-		{ "twopc-retry-timeout", NUMERIC(twopc_retry_timeout, TWOPC_RETRY_TIMEOUT),
-			.unit = "1/10 seconds" },
-		// BSR-465 auto-promote disable
-		/*{ "auto-promote-timeout", NUMERIC(auto_promote_timeout, AUTO_PROMOTE_TIMEOUT),
-			.unit = "1/10 seconds" },*/
-		{ "max-io-depth", NUMERIC(nr_requests, NR_REQUESTS) },
-		{ "quorum", ENUM_NUM(quorum, QUORUM, 1, BSR_PEERS_MAX) },
-		{ "on-no-quorum", ENUM(on_no_quorum, ON_NO_QUORUM) },
-		// DW-1925 number and size of request objects can be set
-		{ "max-req-write-count", NUMERIC(max_req_write_cnt, MAX_REQ_WRITE_CNT) },
-		{ "on-req-write-congestion", ENUM(on_req_write_congestion, ON_REQ_WRITE_CONGESTION) },
-		// BSR-1116 set buffer size to improve local write performance during asynchronous replication										
-		{ "accelbuf-size", NUMERIC(accelbuf_size, ACCELBUF_SIZE), .unit = "bytes" },
-		// BSR-1145 accelbuf sets the applied write size because it aims to improve the local write performance of small unit writes
-		{ "max-accelbuf-blk-size", NUMERIC(max_accelbuf_blk_size, MAX_ACCELBUF_BLK_SIZE), .unit = "bytes" },
-		// BSR-1392
-		{ "persist-role", BOOLEAN(persist_role, PERSIST_ROLE) }, 
+		RESOURCE_OPTIONS,
+		{ } },
+};
+
+/* userdata is a transport argument, not an options-section property. */
+struct context_def resource_options_cmd_ctx = {
+	NLA_POLICY(res_opts),
+	.nla_type = BSR_NLA_RESOURCE_OPTS,
+	.fields = {
+		RESOURCE_OPTIONS,
+		{ "userdata", .nla_type = T_userdata, .ops = &fc_userdata,
+		  .u = { .s = { .max_len = BSR_USERDATA_SIZE } },
+		  .needs_double_quoting = true },
 		{ } },
 };
 
 #define CHANGEABLE_NODE_OPTIONS                    \
-    /* DW-1249 auto-start by svc */		\
+    /* auto-start by svc */		\
 	{ "svc-auto-up", BOOLEAN(svc_auto_up, SVC_AUTO_UP) },	\
-	/* BSR-593 auto-down by svc */		\
+	/* auto-down by svc */		\
 	{ "svc-auto-down", BOOLEAN(svc_auto_down, SVC_AUTO_DOWN) }, \
-	/* BSR-1393 */						\
 	{ "target-only", BOOLEAN(target_only, TARGET_ONLY) }
-// BSR-718 move svc-auto-xxx option to node option
+// move svc-auto-xxx option to node option
 struct context_def node_options_ctx = {
 	NLA_POLICY(node_opts),
 	.nla_type = BSR_NLA_NODE_OPTS,
@@ -1213,9 +1312,7 @@ struct context_def node_options_cmd_ctx = {
 	NLA_POLICY(node_opts),
 	.nla_type = BSR_NLA_NODE_OPTS,
 	.fields = {
-		// BSR-859
 		{ "node-name", STRING(node_name) },
-		// BSR-1409
 		{ "group", STRING(group) },
 		CHANGEABLE_NODE_OPTIONS, 
 		{ } },
@@ -1226,7 +1323,6 @@ struct context_def new_current_uuid_cmd_ctx = {
 	.nla_type = BSR_NLA_NEW_C_UUID_PARMS,
 	.fields = {
 		{ "clear-bitmap", FLAG(clear_bm) },
-		// BSR-1166
 		{ "no-rotate-bitmap", FLAG(no_rotate_bm) },
 		{ } },
 };
@@ -1297,7 +1393,6 @@ struct context_def create_md_ctx = {
 		{ } },
 };
 
-//DW-1922
 //Apply `--force` option to use the wipe-md command when uninstall.
 //Invisible in help because it's only used internally.
 struct context_def wipe_md_ctx = {
@@ -1333,7 +1428,7 @@ struct context_def handlers_ctx = {
 		{ "before-resync-source", .ops = &fc_string, .u = { .s = { .is_ratio = false } }, .needs_double_quoting = true },
 		{ "out-of-sync", .ops = &fc_string, .u = { .s = { .is_ratio = false } }, .needs_double_quoting = true },
 		{ "quorum-lost", .ops = &fc_string, .u = { .s = { .is_ratio = false } }, .needs_double_quoting = true },
-		// BSR-1438 added handler for demote, promote
+		// added handler for demote, promote
 		{ "before-demote", .ops = &fc_string, .u = { .s = { .is_ratio = false } }, .needs_double_quoting = true },
 		{ "before-promote", .ops = &fc_string, .u = { .s = { .is_ratio = false } }, .needs_double_quoting = true },
 		{ "after-demote", .ops = &fc_string, .u = { .s = { .is_ratio = false } }, .needs_double_quoting = true },

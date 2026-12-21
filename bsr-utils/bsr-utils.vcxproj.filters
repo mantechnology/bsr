@@ -13,14 +13,6 @@
       <UniqueIdentifier>{7bfd3d8d-9f57-47b2-8e98-992c0468e7fc}</UniqueIdentifier>
       <ParseFiles>false</ParseFiles>
     </Filter>
-    <Filter Include="bsrcon">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
-    </Filter>
-    <Filter Include="bsrcon\Resource Files">
-      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
-      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
-    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="user\v9\config_flags.c">
@@ -44,9 +36,6 @@
     <ClCompile Include="user\shared\wrap_printf.c">
       <Filter>user\shared</Filter>
     </ClCompile>
-    <ClCompile Include="bsrcon\main.cpp">
-      <Filter>bsrcon</Filter>
-    </ClCompile>
     <ClCompile Include="user\v9\bsr_nla.c">
       <Filter>user</Filter>
     </ClCompile>
@@ -65,7 +54,7 @@
     <ClCompile Include="user\v9\bsradm_postparse.c">
       <Filter>user</Filter>
     </ClCompile>
-    <ClCompile Include="user\v9\bsradm_usage_cnt.c">
+    <ClCompile Include="user\v9\bsradm_metadata.c">
       <Filter>user</Filter>
     </ClCompile>
     <ClCompile Include="user\v9\bsrsetup.c">
@@ -82,12 +71,6 @@
     </ClCompile>
     <ClCompile Include="user\shared\bsrmeta.c">
       <Filter>user\shared</Filter>
-    </ClCompile>
-    <ClCompile Include="bsrcon\mvol.cpp">
-      <Filter>bsrcon</Filter>
-    </ClCompile>
-    <ClCompile Include="bsrcon\command.cpp">
-      <Filter>bsrcon</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -118,9 +101,6 @@
     <ClInclude Include="user\shared\wrap_printf.h">
       <Filter>user\shared</Filter>
     </ClInclude>
-    <ClInclude Include="bsrcon\mvol.h">
-      <Filter>bsrcon</Filter>
-    </ClInclude>
     <ClInclude Include="user\linux\bsr_config.h">
       <Filter>user\linux</Filter>
     </ClInclude>
@@ -147,15 +127,6 @@
     </ClInclude>
     <ClInclude Include="user\shared\bsrmeta_parser.h">
       <Filter>user\shared</Filter>
-    </ClInclude>
-    <ClInclude Include="bsrcon\command.h">
-      <Filter>bsrcon</Filter>
-    </ClInclude>
-    <ClInclude Include="bsrcon\log_manager.h">
-      <Filter>bsrcon</Filter>
-    </ClInclude>
-    <ClInclude Include="bsrcon\oos_trace.h">
-      <Filter>bsrcon</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

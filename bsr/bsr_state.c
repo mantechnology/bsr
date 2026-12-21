@@ -75,7 +75,7 @@ static bool got_contact_to_peer_data(enum bsr_disk_state *peer_disk_state);
 static bool peer_returns_diskless(struct bsr_peer_device *peer_device,
 enum bsr_disk_state os, enum bsr_disk_state ns);
 
-// BSR-421 add locked status
+// add locked status
 static void print_state_change(struct bsr_resource *resource, const char *prefix, bool locked, const char *caller);
 
 static void finish_state_change(struct bsr_resource *, struct completion *, bool locked, const char *caller);
@@ -185,9 +185,8 @@ bool is_suspended_fen(struct bsr_resource *resource, enum which_state which, boo
 	struct bsr_connection *connection;
 	bool rv = false;
 
-	// BSR-421 modify deadlock of rcu_read_lock
+	// modify deadlock of rcu_read_lock
 #ifdef _WIN
-	// BSR-330
 	unsigned char oldIrql_rLock = 0;
 	if (!locked) 
 		rcu_read_lock_w32_inner();
@@ -214,9 +213,8 @@ bool is_suspended_quorum(struct bsr_resource *resource, enum which_state which, 
 	bool rv = false;
 	int vnr;
 
-	// BSR-421 modify deadlock of rcu_read_lock
+	// modify deadlock of rcu_read_lock
 #ifdef _WIN
-	// BSR-330
 	unsigned char oldIrql_rLock = 0;
 	if (!locked)
 		rcu_read_lock_w32_inner();
@@ -339,7 +337,6 @@ struct bsr_state_change *remember_state_change(struct bsr_resource *resource, gf
 		if (test_and_clear_bit(HAVE_LDEV, &device->flags))
 			device_state_change->have_ldev = true;
 
-		// BSR-676
 		device_state_change->notify_flags = atomic_xchg(&device->notify_flags, 0);
 
 		/* The peer_devices for each device have to be enumerated in
@@ -364,7 +361,6 @@ struct bsr_state_change *remember_state_change(struct bsr_resource *resource, gf
 			memcpy(peer_device_state_change->resync_susp_other_c,
 			       peer_device->resync_susp_other_c,
 			       sizeof(peer_device->resync_susp_other_c));
-			// BSR-676
 			peer_device_state_change->notify_flags = atomic_xchg(&peer_device->notify_flags, 0);
 			peer_device_state_change++;
 		}
@@ -472,7 +468,7 @@ static bool state_has_changed(struct bsr_resource *resource)
 	int vnr;
 
 
-// DW-1362 To avoid, twopc_commit processing with nostatechange should clear remote_state_change_flag
+// To avoid, twopc_commit processing with nostatechange should clear remote_state_change_flag
 	idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 		struct bsr_peer_device *peer_device;
 		for_each_peer_device(peer_device, device) {
@@ -512,7 +508,7 @@ static bool state_has_changed(struct bsr_resource *resource)
 			    peer_device->resync_susp_dependency[OLD] !=
 				peer_device->resync_susp_dependency[NEW] ||
 			    peer_device->resync_susp_other_c[OLD] !=
-				// DW-1362 To avoid, twopc_commit processing with nostatechange should clear remote_state_change_flag
+				// To avoid, twopc_commit processing with nostatechange should clear remote_state_change_flag
 				peer_device->resync_susp_other_c[NEW])
 				return true;
 		}
@@ -584,7 +580,6 @@ static void __clear_remote_state_change(struct bsr_resource *resource) {
 	resource->twopc_reply.initiator_node_id = -1;
 	resource->twopc_reply.tid = 0;
 	list_for_each_entry_safe_ex(struct bsr_connection, connection, tmp, &resource->twopc_parents, twopc_parent_list) {
-		// DW-1480
 		list_del(&connection->twopc_parent_list);
 		kref_debug_put(&connection->kref_debug, 9);
 		kref_put(&connection->kref, bsr_destroy_connection);
@@ -610,7 +605,6 @@ static enum bsr_state_rv ___end_state_change(struct bsr_resource *resource, stru
 		if (flags & CS_VERBOSE) {
 			bsr_err(14, BSR_LC_STATE, resource, "State change failed: %s", bsr_set_st_err_str(rv));
 #ifdef _LIN
-			// BSR-1150
 			if ((rv == SS_DEVICE_IN_USE) || (rv == SS_PRIMARY_READER)) {
 				idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 					if (device->open_cnt)
@@ -642,7 +636,7 @@ static enum bsr_state_rv ___end_state_change(struct bsr_resource *resource, stru
 
 		wake_up(&connection->ping_wait);
 		wake_up(&connection->ee_wait);
-		// BSR-928 avoid potential hung task panic in bsr_uuid_peer()
+		// avoid potential hung task panic in bsr_uuid_peer()
 		wake_up(&connection->uuid_wait);
 	}
 
@@ -655,7 +649,6 @@ static enum bsr_state_rv ___end_state_change(struct bsr_resource *resource, stru
 		for_each_peer_device(peer_device, device) {
 			peer_device->disk_state[NOW] = peer_device->disk_state[NEW];
 
-			// BSR-1039
 			if ((peer_device->repl_state[NOW] != L_AHEAD) && (peer_device->repl_state[NEW] == L_AHEAD)) {
 				if (atomic_read(&peer_device->resync_seq) >= INT32_MAX) {
 					atomic_set(&peer_device->resync_seq, 1);
@@ -664,8 +657,8 @@ static enum bsr_state_rv ___end_state_change(struct bsr_resource *resource, stru
 				}
 			} 
 
-			// DW-1131 move to queue_after_state_change_work.
-			// BSR-439 keep the updates repl_state
+			// move to queue_after_state_change_work.
+			// keep the updates repl_state
 			peer_device->repl_state[NOW] = 
 				peer_device->repl_state[NEW];
 			peer_device->resync_susp_user[NOW] =
@@ -787,7 +780,6 @@ static bool all_peer_devices_connected(struct bsr_connection *connection)
 	int vnr;
 	bool rv = true;
 
-	// BSR-426 
 #ifdef _WIN
 	bool need_spinlock = false;
 
@@ -1060,14 +1052,13 @@ static void set_resync_susp_other_c(struct bsr_peer_device *peer_device, bool va
 				__change_repl_state(p, L_SYNC_TARGET, __FUNCTION__);
 	
 				if (device->disk_state[NEW] != D_INCONSISTENT) {
-					// DW-1075 
 					// Min/Max disk state of the SyncTarget is D_INCONSISTENT.
 					// So, change disk_state to D_INCONSISTENT.
 					__change_disk_state(device, D_INCONSISTENT, __FUNCTION__);
 				}
 
 				if (peer_device->repl_state[NEW] == L_BEHIND) {
-					// DW-1085 fix resync stop in the state of 'PausedSyncS/SyncTarget'.
+					// fix resync stop in the state of 'PausedSyncS/SyncTarget'.
 					// Set resync_susp_other_c when repl_state is L_BEHIND. L_BEHIND will transition to L_PAUSED_SYNC_T.
 					__change_resync_susp_other_c(peer_device, true, NULL);
 				}
@@ -1184,7 +1175,7 @@ static void print_state_change(struct bsr_resource *resource, const char *prefix
 
 		if (disk_state[OLD] != disk_state[NEW])
 		{
-			// BSR-649 The log is output at the error level when the status is changed to D_FAILED or D_DISKLESS.
+			// The log is output at the error level when the status is changed to D_FAILED or D_DISKLESS.
 			if (disk_state[NEW] == D_FAILED ||
 					(disk_state[OLD] != D_DETACHING && disk_state[NEW] == D_DISKLESS))
 			{
@@ -1475,7 +1466,6 @@ static enum bsr_state_rv __is_valid_soft_transition(struct bsr_resource *resourc
 				enum bsr_repl_state *repl_state = peer_device->repl_state;
 				if (repl_state[OLD] == L_SYNC_TARGET && repl_state[NEW] == L_ESTABLISHED)
 					goto allow;
-				// DW-891
 				if (test_bit(RECONCILIATION_RESYNC, &peer_device->flags) && repl_state[NEW] == L_WF_BITMAP_S) {
 					/* If it fails to change the repl_state, reconciliation resync does not do. 
 					So clear the RECONCILIATION_RESYNC bit. */
@@ -1505,7 +1495,7 @@ static enum bsr_state_rv __is_valid_soft_transition(struct bsr_resource *resourc
 		     (role[NEW] == R_PRIMARY && !any_disk_up_to_date[NEW]))
 			return SS_NO_UP_TO_DATE_DISK;
 
-		// DW-1155 not support Outdated-Primary
+		// not support Outdated-Primary
 		if (!(role[OLD] == R_PRIMARY && (disk_state[OLD] <= D_OUTDATED)) &&
 		     (role[NEW] == R_PRIMARY && (disk_state[NEW] <= D_OUTDATED)))
 		{
@@ -1544,7 +1534,6 @@ static enum bsr_state_rv __is_valid_soft_transition(struct bsr_resource *resourc
 			if (nr_negotiating > 1)
 				return SS_IN_TRANSIENT_STATE;
 
-			// DW-1340 
 			// do not change the repl_state to L_WF_BITMAP_T when peer disk state is lower than outdated.
 			if (repl_state[NEW] == L_WF_BITMAP_T && peer_disk_state[NEW] == D_OUTDATED && peer_disk_state[OLD] < D_OUTDATED && 
 				peer_disk_state[OLD] != D_ATTACHING) {				
@@ -1694,7 +1683,7 @@ static enum bsr_state_rv is_valid_transition(struct bsr_resource *resource)
 			if (connection->cstate[OLD] < C_CONNECTED &&
 			    peer_device->repl_state[NEW] >= L_ESTABLISHED)
 			{
-				// DW-1529 Eliminated stopped state of WFBitMapT. This node will try to reconnect after the state change fails. 
+				// Eliminated stopped state of WFBitMapT. This node will try to reconnect after the state change fails.
 				bsr_info(24, BSR_LC_STATE, connection, "Must be connected when status change. return SS_NEED_CONNECTION. cs=%d repl=%d ",
 					connection->cstate[OLD], peer_device->repl_state[NEW]);
 				return SS_NEED_CONNECTION; 
@@ -1839,7 +1828,7 @@ static void sanitize_state(struct bsr_resource *resource)
 
 			if (repl_state[NEW] < L_ESTABLISHED) {
 				__change_resync_susp_peer(peer_device, false, __FUNCTION__);
-				// DW-1031 Changes the peer disk state to D_UNKNOWN when peer is disconnected, even if it is D_INCONSISTENT.
+				// Changes the peer disk state to D_UNKNOWN when peer is disconnected, even if it is D_INCONSISTENT.
 				if (peer_disk_state[NEW] > D_UNKNOWN ||
 					peer_disk_state[NEW] < D_OUTDATED)
 					__change_peer_disk_state(peer_device, D_UNKNOWN, __FUNCTION__);
@@ -1859,29 +1848,27 @@ static void sanitize_state(struct bsr_resource *resource)
 				peer_disk_state[NEW] <= D_FAILED))
 				__change_repl_state(peer_device, L_ESTABLISHED, __FUNCTION__);
 
-			// DW-1314 restrict to be sync side when it is not able to.
+			// restrict to be sync side when it is not able to.
 			if ((repl_state[NEW] >= L_STARTING_SYNC_S && repl_state[NEW] <= L_PAUSED_SYNC_T)) {
 				if (((repl_state[NEW] != L_STARTING_SYNC_S && repl_state[NEW] != L_STARTING_SYNC_T) ||
 					repl_state[NOW] >= L_ESTABLISHED) &&
 					!bsr_inspect_resync_side(peer_device, repl_state[NEW], NOW, true)) {					
 					bsr_warn(42, BSR_LC_STATE, peer_device, "Force it to be Established due to unsyncable stability");
 					__change_repl_state(peer_device, L_ESTABLISHED, __FUNCTION__);
-					set_bit(UNSTABLE_TRIGGER_CP, &peer_device->flags); // DW-1341
+					set_bit(UNSTABLE_TRIGGER_CP, &peer_device->flags);
 				}
 			}
 
-			// DW-885
-			// DW-897
-			// DW-907 Abort resync if disk state goes unsyncable.
+			// Abort resync if disk state goes unsyncable.
 			if (((repl_state[NEW] == L_SYNC_TARGET || repl_state[NEW] == L_PAUSED_SYNC_T ) && peer_disk_state[NEW] <= D_INCONSISTENT) ||
 				((repl_state[NEW] == L_SYNC_SOURCE || repl_state[NEW] == L_PAUSED_SYNC_S ) && disk_state[NEW] <= D_INCONSISTENT))
 			{
 				__change_repl_state(peer_device, L_ESTABLISHED, __FUNCTION__);
-				// DW-955 need to set flag to resume aborted resync when it goes syncable.
+				// need to set flag to resume aborted resync when it goes syncable.
 				set_bit(RESYNC_ABORTED, &peer_device->flags);
 			}
 
-			// DW-955 (peer)disk state is going syncable, resume aborted resync.
+			// (peer)disk state is going syncable, resume aborted resync.
 			if ((disk_state[OLD] <= D_INCONSISTENT && peer_disk_state[OLD] <= D_INCONSISTENT) &&
 				(disk_state[NEW] <= D_INCONSISTENT || peer_disk_state[NEW] <= D_INCONSISTENT) &&
 				test_bit(RESYNC_ABORTED, &peer_device->flags))
@@ -1932,7 +1919,7 @@ static void sanitize_state(struct bsr_resource *resource)
 				break;
 			case L_VERIFY_S:
 			case L_VERIFY_T:
-				// BSR-1395 during the verify state configuration, to maintain the current disk state, min_disk(peer_disk) is not set to D_UP_TO_DATE.  
+				// during the verify state configuration, to maintain the current disk state, min_disk(peer_disk) is not set to D_UP_TO_DATE.
 				max_disk_state = D_UP_TO_DATE;
 				max_peer_disk_state = D_UP_TO_DATE;
 				break;
@@ -1978,9 +1965,6 @@ static void sanitize_state(struct bsr_resource *resource)
 				__change_peer_disk_state(peer_device, max_peer_disk_state, __FUNCTION__);
 
 			if (peer_disk_state[NEW] < min_peer_disk_state)
-				// DW-885
-				// DW-897
-				// DW-907 
 				// Do not discretionally make disk state syncable, syncable repl state would be changed once it tries to change to 'L_(PAUSED_)SYNC_TARGET', depending on disk state.
 				if (repl_state[NEW] != L_STARTING_SYNC_T)
 					__change_peer_disk_state(peer_device, min_peer_disk_state, __FUNCTION__);
@@ -2022,24 +2006,20 @@ static void sanitize_state(struct bsr_resource *resource)
 			if (repl_state[OLD] != L_SYNC_TARGET && repl_state[NEW] == L_SYNC_TARGET)
 				set_resync_susp_other_c(peer_device, true, false, __FUNCTION__);
 
-			// DW-1854 resync_susp_other_c must be set to false even when L_WF_BITMAP_T state
+			// resync_susp_other_c must be set to false even when L_WF_BITMAP_T state
 			if ((repl_state[OLD] == L_WF_BITMAP_T && (repl_state[NEW] != L_SYNC_TARGET && repl_state[NEW] != L_WF_BITMAP_T)) ||
 				(repl_state[OLD] == L_SYNC_TARGET && repl_state[NEW] != L_SYNC_TARGET))
 				set_resync_susp_other_c(peer_device, false, false, __FUNCTION__);
 
 			/* Implication of the repl state on other peer's repl state */
 			if (repl_state[OLD] != L_STARTING_SYNC_T && repl_state[NEW] == L_STARTING_SYNC_T)
-				// DW-885
-				// DW-897
-				// DW-907 Do not discretionally change other peer's replication state. 
+				// Do not discretionally change other peer's replication state.
 				// We should always notify state change, or possibly brought unpaired sync target up.
 				set_resync_susp_other_c(peer_device, true, false, __FUNCTION__);
 
-			// DW-885
-			// DW-897
-			// DW-907 Clear resync_susp_other_c when state change is aborted, to get resynced from other node.
+			// Clear resync_susp_other_c when state change is aborted, to get resynced from other node.
 			if (repl_state[OLD] == L_STARTING_SYNC_T && 
-				// DW-1854 If the current state is L_STARTING_SYNC_T, the new state must be L_WF_BITMAP_T, otherwise change resync_sp_other_c to false.
+				// If the current state is L_STARTING_SYNC_T, the new state must be L_WF_BITMAP_T, otherwise change resync_sp_other_c to false.
 				(repl_state[NEW] != L_STARTING_SYNC_T && repl_state[NEW] != L_WF_BITMAP_T))
 				//repl_state[NEW] == L_ESTABLISHED)
 				set_resync_susp_other_c(peer_device, false, false, __FUNCTION__);
@@ -2059,8 +2039,7 @@ static void sanitize_state(struct bsr_resource *resource)
 			if (repl_state[NEW] == L_ESTABLISHED && disk_state[NEW] == D_OUTDATED &&
 				peer_disk_state[NEW] >= D_CONSISTENT && peer_device->uuids_received &&
 				peer_device->uuid_flags & UUID_FLAG_STABLE &&
-				// BSR-1393 Check not only the status, but also uuid, oos.
-				// BSR-1404
+				// Check not only the status, but also uuid, oos.
 				(peer_device->current_uuid & ~UUID_PRIMARY) == (bsr_current_uuid(device) & ~UUID_PRIMARY) &&
 				!peer_device->comm_bm_set && !peer_device->dirty_bits &&
 				(repl_state[OLD] < L_ESTABLISHED ||
@@ -2104,7 +2083,7 @@ static void sanitize_state(struct bsr_resource *resource)
 		if (maybe_crashed_primary && !connected_primaries &&
 			disk_state[NEW] == D_UP_TO_DATE && role[NOW] == R_SECONDARY) {
 #ifdef _WIN				
-			// BSR-1066 when crashed primary occurs, set MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY flag
+			// when crashed primary occurs, set MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY flag
 			for_each_peer_device(peer_device, device) {
 				if (peer_device->connection->peer_role[OLD] == R_PRIMARY) {
 					bsr_md_set_peer_flag(peer_device, MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY);
@@ -2162,7 +2141,7 @@ static void set_ov_position(struct bsr_peer_device *peer_device,
 		atomic_set64(&peer_device->ov_reply_sector, peer_device->ov_position);
 	}
 	peer_device->ov_left = peer_device->rs_total;
-	// BSR-997 store ov_left as sectors
+	// store ov_left as sectors
 	peer_device->ov_left_sectors = BM_BIT_TO_SECT(peer_device->rs_total);
 	peer_device->ov_skipped = 0;
 }
@@ -2179,7 +2158,7 @@ static void queue_after_state_change_work(struct bsr_resource *resource,
 		work->state_change = remember_state_change(resource, gfp);
 	
 	if (work && work->state_change) {
-		// BSR-439 if the new disk state value is D_DETACHING, it will be reflected immediately.
+		// if the new disk state value is D_DETACHING, it will be reflected immediately.
 		struct bsr_device *device;
 		struct bsr_peer_device *peer_device;
 		int vnr;
@@ -2190,8 +2169,8 @@ static void queue_after_state_change_work(struct bsr_resource *resource,
 				device->disk_state[NOW] = device->disk_state[NEW];
 
 			for_each_peer_device(peer_device, device) {
-				// DW-1131 updating repl_state, before w_after_state_change add to bsr_work_queue. 
-				// BSR-439 update only in the specified state (L_WF_BITMAP_S, L_WF_BITMAP_T)
+				// updating repl_state, before w_after_state_change add to bsr_work_queue.
+				// update only in the specified state (L_WF_BITMAP_S, L_WF_BITMAP_T)
 				if (peer_device->repl_state[NEW] == L_WF_BITMAP_S || peer_device->repl_state[NEW] == L_WF_BITMAP_T)
 					peer_device->repl_state[NOW] = peer_device->repl_state[NEW];
 			}
@@ -2220,7 +2199,6 @@ static void initialize_resync(struct bsr_peer_device *peer_device)
 	peer_device->rs_last_sect_ev = 0;
 	peer_device->rs_total = tw;
 	peer_device->rs_start = now;
-	// DW-1886
 	peer_device->rs_send_req = 0;
 	peer_device->rs_recv_res = 0;
 	atomic_set64(&peer_device->rs_written, 0);
@@ -2317,7 +2295,7 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 		if (disk_state[OLD] == D_ATTACHING && disk_state[NEW] >= D_NEGOTIATING)
 			bsr_info(14, BSR_LC_UUID, device, "attached to current UUID: %016llX", device->ldev->md.current_uuid);
 
-		// BSR-676 current UUID output when setting D_DETACHING state
+		// current UUID output when setting D_DETACHING state
 		if (disk_state[NEW] == D_DETACHING)
 			bsr_info(19, BSR_LC_UUID, device, "detaching to current UUID: %016llX", device->ldev->md.current_uuid);
 
@@ -2346,31 +2324,28 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 			struct bsr_connection *connection = peer_device->connection;
 			enum bsr_role *peer_role = connection->peer_role;
 
-			// DW-892
 			enum bsr_conn_state *cstate = connection->cstate;
 
 			if (repl_state[OLD] <= L_ESTABLISHED && repl_state[NEW] == L_WF_BITMAP_S)
 				starting_resync = true;
 
-			// BSR-1064
 			if ((repl_state[OLD] != L_STARTING_SYNC_S && repl_state[NEW] == L_STARTING_SYNC_S) ||
 				(repl_state[OLD] != L_STARTING_SYNC_T && repl_state[NEW] == L_STARTING_SYNC_T)) {
 
-				// BSR-1311 set wat_for_recv_bitmap because resync must be carried out after bitmap exchange.
+				// set wat_for_recv_bitmap because resync must be carried out after bitmap exchange.
 				if (repl_state[OLD] != L_STARTING_SYNC_S && repl_state[NEW] == L_STARTING_SYNC_S)
 					atomic_set(&peer_device->wait_for_recv_bitmap, 1);
 
 				atomic_inc(&resource->will_be_used_vol_ctl_mutex);
 			}
 
-			// BSR-1064
 			if (peer_device->connection->agreed_pro_version >= 114) {
-				// BSR-1299 increases and decreases(w_after_state_change()) with or without fast sync.
+				// increases and decreases(w_after_state_change()) with or without fast sync.
 				if (repl_state[OLD] != L_VERIFY_S && repl_state[NEW] == L_VERIFY_S)
 					atomic_inc(&resource->will_be_used_vol_ctl_mutex);
 			}
 
-			// DW-1315 check resync availability as state changes, set RESYNC_ABORTED flag by going unsyncable, actual aborting will be occured in w_after_state_change().
+			// check resync availability as state changes, set RESYNC_ABORTED flag by going unsyncable, actual aborting will be occured in w_after_state_change().
 			if ((repl_state[NEW] >= L_STARTING_SYNC_S && repl_state[NEW] <= L_WF_BITMAP_T) ||
 				(repl_state[NEW] >= L_SYNC_SOURCE && repl_state[NEW] <= L_PAUSED_SYNC_T))
 			{
@@ -2383,12 +2358,9 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 			 * Log the last position, unless end-of-device. */
 			if ((repl_state[OLD] == L_VERIFY_S || repl_state[OLD] == L_VERIFY_T) &&
 			    repl_state[NEW] <= L_ESTABLISHED) {
-				// BSR-118
-				// BSR-835
 				if (peer_device->ov_acked_sector)
 					peer_device->ov_start_sector = peer_device->ov_acked_sector;
 				if (peer_device->ov_left_sectors) {
-					// BSR-52
 					ov_out_of_sync_print(peer_device, true);
 					ov_skipped_print(peer_device, true);
 
@@ -2403,7 +2375,7 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 				peer_device->rs_paused += (long)jiffies
 						  -(long)peer_device->rs_mark_time[peer_device->rs_last_mark];
 
-				// DW-972 PausedSyncSource could have bit to be resynced outside of previous sync range, need to find bit from the beginning when switching resync.
+				// PausedSyncSource could have bit to be resynced outside of previous sync range, need to find bit from the beginning when switching resync.
 				device->bm_resync_fo = 0;
 
 				if (repl_state[NEW] == L_SYNC_TARGET)
@@ -2440,7 +2412,6 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 				set_ov_position(peer_device, repl_state[NEW]);
 				// init
 				if (NULL != peer_device->fast_ov_bitmap) {
-					// BSR-835
 					kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 				}
 
@@ -2490,7 +2461,7 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 					if (mdf != device->ldev->md.peers[peer_device->node_id].flags) {
 						device->ldev->md.peers[peer_device->node_id].flags = mdf;
 						bsr_md_mark_dirty(device);
-						// BSR-676 notify flag
+						// notify flag
 						atomic_set(&peer_device->notify_flags, (atomic_read(&peer_device->notify_flags) | 1));
 					}
 				}
@@ -2513,14 +2484,13 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 				wake_up(&connection->sender_work.q_wait);
 			}
 
-			// BSR-1170
 			if (repl_state[OLD] == L_OFF && repl_state[NEW] == L_WF_BITMAP_S) 
 				atomic_set(&peer_device->start_sending_bitmap, 0);
 
-			// DW-1195 bump current uuid when disconnecting with inconsistent peer.
+			// bump current uuid when disconnecting with inconsistent peer.
 			if (lost_contact_to_peer_data(peer_disk_state) || (peer_disk_state[NEW] == D_INCONSISTENT)) {
 				if (role[NEW] == R_PRIMARY && !test_bit(UNREGISTERED, &device->flags) &&
-					// DW-892 Bumping uuid during starting resync seems to be inadequate, this is a stopgap work as long as the purpose of 'lost_contact_to_peer_data' is unclear.
+					// Bumping uuid during starting resync seems to be inadequate, this is a stopgap work as long as the purpose of 'lost_contact_to_peer_data' is unclear.
 					(repl_state[NEW] != L_AHEAD && cstate[NEW] < C_CONNECTED) &&
 					(disk_state[NEW] == D_UP_TO_DATE || one_peer_disk_up_to_date[NEW])) {
 					bsr_info(21, BSR_LC_UUID, peer_device, "set UUID creation schedule flag due to lost peer data");
@@ -2582,7 +2552,7 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 			if (mdf != device->ldev->md.flags) {
 				device->ldev->md.flags = mdf;
 				bsr_md_mark_dirty(device);
-				// BSR-676 notify flag
+				// notify flag
 				atomic_set(&device->notify_flags, (atomic_read(&device->notify_flags) | 1));
 			}
 			if (disk_state[OLD] < D_CONSISTENT && disk_state[NEW] >= D_CONSISTENT)
@@ -2609,7 +2579,6 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 		/* Now the receiver finished cleaning up itself, it should die */
 		if (cstate[OLD] != C_STANDALONE && cstate[NEW] == C_STANDALONE)  {
 			bsr_thread_stop_nowait(&connection->receiver);
-			// BSR-1155
 			clear_bit(CONN_DISCARD_MY_DATA, &connection->flags);
 		}
 		/* Upon network failure, we need to restart the receiver. */
@@ -2625,9 +2594,7 @@ static void finish_state_change(struct bsr_resource *resource, struct completion
 			idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
 				clear_bit(INITIAL_STATE_SENT, &peer_device->flags);
 				clear_bit(INITIAL_STATE_RECEIVED, &peer_device->flags);
-				// DW-1799
 				clear_bit(INITIAL_SIZE_RECEIVED, &peer_device->flags);
-				// BSR-1155
 				if (cstate[NEW] == C_STANDALONE)
 					clear_bit(DISCARD_MY_DATA, &peer_device->flags);
 			}
@@ -2681,7 +2648,6 @@ static void abw_start_sync(struct bsr_device *device,
 	if (rv) {
 		bsr_err(151, BSR_LC_RESYNC_OV, device, "Failed to starting resync due to failure to writing the bitmap.");
 		stable_change_repl_state(__FUNCTION__, peer_device, L_ESTABLISHED, CS_VERBOSE);
-		// BSR-1067
 		peer_device->repl_state_on_bitmap_queuing = L_OFF;
 		return;
 	}
@@ -2698,7 +2664,7 @@ static void abw_start_sync(struct bsr_device *device,
 			initialize_resync(pd);
 		rcu_read_unlock();
 
-		// DW-1293 peer's bitmap will be reflected on local device's bitmap to perform fast invalidate(remote).
+		// peer's bitmap will be reflected on local device's bitmap to perform fast invalidate(remote).
 		if (peer_device->connection->agreed_pro_version >= 112)
 			stable_change_repl_state(__FUNCTION__, peer_device, L_WF_BITMAP_T, CS_VERBOSE);
 		else if (peer_device->connection->agreed_pro_version < 110)
@@ -2710,14 +2676,13 @@ static void abw_start_sync(struct bsr_device *device,
 	}
 #endif
 	case L_STARTING_SYNC_S:
-		// DW-1293 peer's bitmap will be reflected on local device's bitmap to perform fast invalidate(remote).
+		// peer's bitmap will be reflected on local device's bitmap to perform fast invalidate(remote).
 		if (peer_device->connection->agreed_pro_version >= 112)
 			stable_change_repl_state(__FUNCTION__, peer_device, L_WF_BITMAP_S, CS_VERBOSE);
 		else
 			bsr_start_resync(peer_device, L_SYNC_SOURCE);
 		break;
 	default:
-		// BSR-1067
 		if (peer_device->connection->agreed_pro_version >= 112) {
 			if (peer_device->repl_state_on_bitmap_queuing == L_STARTING_SYNC_S)
 				stable_change_repl_state(__FUNCTION__, peer_device, L_WF_BITMAP_S, CS_VERBOSE);
@@ -2727,7 +2692,6 @@ static void abw_start_sync(struct bsr_device *device,
 		break;
 	}
 
-	// BSR-1067
 	peer_device->repl_state_on_bitmap_queuing = L_OFF;
 }
 
@@ -3041,8 +3005,7 @@ static void notify_peers_lost_primary(struct bsr_connection *lost_peer)
 	struct bsr_connection *connection;
 	u64 im;
 
-	// TODO BSR-326 need this?
-	// DW-1502 FIXME: Wait 1000ms until receive_data is completely processed 
+	// FIXME: Wait 1000ms until receive_data is completely processed
 	msleep(1000);
 
 	for_each_connection_ref(connection, im, resource) {
@@ -3100,7 +3063,7 @@ static bool calc_device_stable(struct bsr_state_change *state_change, int n_devi
 }
 #endif
 
-// DW-1315 This function is supposed to have the same semantics as calc_device_stable which doesn't return authoritative node.
+// This function is supposed to have the same semantics as calc_device_stable which doesn't return authoritative node.
  //  We need to notify peer when keeping unstable device and authoritative node's changed as long as it is the criterion of operating resync. 
 static bool calc_device_stable_ex(struct bsr_state_change *state_change, int n_device, enum which_state which, u64* authoritative)
 {
@@ -3248,7 +3211,7 @@ static void check_may_resume_io_after_fencing(struct bsr_state_change *state_cha
 }
 
 /*
- BSR-175 it is called when we determined that crashed primary is no longer need for one of peer at least.
+ it is called when we determined that crashed primary is no longer need for one of peer at least.
 	I am no longer crashed primary for all peers if..
 		1. I've done resync as a sync target from one of uptodate peer.
 		2. I've done resync as a sync source for all existing peers.
@@ -3342,10 +3305,8 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 		bool one_peer_disk_up_to_date[2] = { 0 };
 		bool device_stable[2];
 		enum which_state which;
-		// DW-1315
 		u64 authoritative[2] = { 0, };
 
-		// BSR-676
 		if (device_state_change->notify_flags & 1) {
 			mutex_lock(&notification_mutex);
 			notify_gi_device_mdf_flag_state(NULL, 0, device, NOTIFY_CHANGE);
@@ -3353,7 +3314,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 		}
 
 		for (which = OLD; which <= NEW; which++)
-			// DW-1315 need changes of authoritative node to notify peers.
+			// need changes of authoritative node to notify peers.
 			device_stable[which] = calc_device_stable_ex(state_change, n_device, which, &authoritative[which]);
 
 		if (disk_state[NEW] == D_UP_TO_DATE)
@@ -3377,7 +3338,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 
 				resync_finished = true;
 
-				// BSR-1177 clear DISCARD_MY_DATA when resync done
+				// clear DISCARD_MY_DATA when resync done
 				if (test_bit(DISCARD_MY_DATA, &peer_device->flags)) {
 					struct bsr_peer_device *pd;
 					struct bsr_device *d = peer_device->device;
@@ -3392,9 +3353,9 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				send_state_others = peer_device;
 
 
-			// DW-998 Disk state is adopted by peer disk and it could have any syncable state, so is local disk state.
+			// Disk state is adopted by peer disk and it could have any syncable state, so is local disk state.
 			if (resync_finished && disk_state[NEW] >= D_OUTDATED && disk_state[NEW] == peer_disk_state[NOW]) {
-				//BSR-175 clear CRASHED_PRIMARY flag if I've done resync as a sync target from one of peer.
+				//clear CRASHED_PRIMARY flag if I've done resync as a sync target from one of peer.
 				if (test_bit(CRASHED_PRIMARY, &device->flags)) 
 					consider_finish_crashed_primary(peer_device, repl_state[NOW] == L_SYNC_TARGET && repl_state[NEW] == L_ESTABLISHED);
 
@@ -3402,7 +3363,6 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 					peer_device->uuid_flags &= ~((u64)UUID_FLAG_CRASHED_PRIMARY);
 			}
 
-			// BSR-676
 			if (peer_device_state_change->notify_flags & 1) {
 				mutex_lock(&notification_mutex);
 				notify_gi_peer_device_mdf_flag_state(NULL, 0, peer_device, NOTIFY_CHANGE);
@@ -3429,14 +3389,13 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				state_change_word(state_change, n_device, n_connection, NEW);
 			bool send_state = false;
 
-			// DW-1447 
 			bool send_bitmap = false;
 
 			if (repl_start_time_update_required(repl_state, disk_state, role,
 				peer_role, peer_device))
 				bsr_record_repl_started(peer_device);
 
-			// DW-1806 If the initial state is not sent, wait for it to be sent.(Maximum 3 seconds)
+			// If the initial state is not sent, wait for it to be sent.(Maximum 3 seconds)
 			if (connection->cstate[NOW] == C_CONNECTED && !test_bit(INITIAL_STATE_SENT, &peer_device->flags)) {
 				long res;
 				wait_event_timeout_ex(peer_device->state_initial_send_wait, test_bit(INITIAL_STATE_SENT, &peer_device->flags), HZ * 3, res);
@@ -3451,7 +3410,6 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			   That needs to go out before sending the new disk state
 			   (To avoid a race where the other node might downgrade our disk
 			   state due to old UUID valued) */
-			// BSR-863
 			if (connection->agreed_pro_version < 115) {
 				if (resync_finished && peer_disk_state[NEW] != D_UNKNOWN)
 					bsr_send_uuids(peer_device, 0, 0, NOW);
@@ -3462,7 +3420,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 
 			if ((disk_state[OLD] != D_UP_TO_DATE || peer_disk_state[OLD] != D_UP_TO_DATE) &&
 			    (disk_state[NEW] == D_UP_TO_DATE && peer_disk_state[NEW] == D_UP_TO_DATE)) {
-				// BSR-175 clear CRASHED_PRIMARY flag if I've done resync as a sync target from one of peer.
+				// clear CRASHED_PRIMARY flag if I've done resync as a sync target from one of peer.
 				if (test_bit(CRASHED_PRIMARY, &device->flags))
 					consider_finish_crashed_primary(peer_device, repl_state[NOW] == L_SYNC_TARGET && repl_state[NEW] == L_ESTABLISHED);
 
@@ -3475,7 +3433,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			    !test_bit(UNREGISTERED, &device->flags))
 				bsr_khelper(NULL, device, connection, "pri-on-incon-degr");
 
-			// DW-1291 provide LastPrimary Information for Local Primary
+			// provide LastPrimary Information for Local Primary
 			if( (role[OLD] == R_SECONDARY) && (role[NEW] == R_PRIMARY) ) {
 				if(get_ldev_if_state(device, D_NEGOTIATING)) {
 					bsr_md_set_flag (device, MDF_LAST_PRIMARY );
@@ -3483,7 +3441,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				}
 			} else if( (peer_role[NEW] == R_PRIMARY) 
 			|| ((role[NOW] == R_SECONDARY) && (resource->twopc_reply.primary_nodes != 0) // disk detach case || detach & reconnect daisy chain case
-			// DW-1312 no clearing MDF_LAST_PRIMARY when primary_nodes of twopc_reply involves my node id.
+			// no clearing MDF_LAST_PRIMARY when primary_nodes of twopc_reply involves my node id.
 			&& !(resource->twopc_reply.primary_nodes & NODE_MASK(resource->res_opts.node_id)))) { 
 				if(get_ldev_if_state(device, D_NEGOTIATING)) {
 					bsr_md_clear_flag (device, MDF_LAST_PRIMARY );
@@ -3551,11 +3509,11 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			 * anymore, so check also the _current_ state, not only the new state
 			 * at the time this work was queued. */
 
-			// DW-1447 If the SEND_BITMAP_WORK_PENDING flag is set, also check the peer's repl_state. if L_WF_BITMAP_T, queuing send_bitmap().
+			// If the SEND_BITMAP_WORK_PENDING flag is set, also check the peer's repl_state. if L_WF_BITMAP_T, queuing send_bitmap().
 			if (test_bit(SEND_BITMAP_WORK_PENDING, &peer_device->flags)) {
 				if (repl_state[NEW] == L_WF_BITMAP_S && 
 					((peer_device->repl_state[NOW] == L_WF_BITMAP_S && peer_device->last_repl_state == L_WF_BITMAP_T) ||
-					// DW-2064 send bitmap when L_AHEAD is in state and wait_for_recv_bitmap is set
+					// send bitmap when L_AHEAD is in state and wait_for_recv_bitmap is set
 					(peer_device->repl_state[NOW] == L_AHEAD && atomic_read(&peer_device->wait_for_recv_bitmap)))) {
 					send_bitmap = true;
 					clear_bit(SEND_BITMAP_WORK_PENDING, &peer_device->flags);
@@ -3566,11 +3524,10 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			}
 			else if (repl_state[OLD] != L_WF_BITMAP_S && repl_state[NEW] == L_WF_BITMAP_S &&
 					((peer_device->repl_state[NOW] == L_WF_BITMAP_S) ||
-					// DW-2064 send bitmap when L_AHEAD is in state and wait_for_recv_bitmap is set
+					// send bitmap when L_AHEAD is in state and wait_for_recv_bitmap is set
 					(peer_device->repl_state[NOW] == L_AHEAD && atomic_read(&peer_device->wait_for_recv_bitmap)))) 
 				send_bitmap = true;
 
-			// DW-1447
 			if (send_bitmap) {
 				bsr_queue_bitmap_io(device, &bsr_send_bitmap, &bsr_send_bitmap_source_complete,
 						"send_bitmap (WFBitMapS)",
@@ -3580,10 +3537,9 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 
 			if (repl_state[NEW] == L_WF_BITMAP_T &&
 				peer_device->repl_state[NOW] == L_WF_BITMAP_T) {
-				// DW-1447
 				if (repl_state[OLD] == L_STARTING_SYNC_T)
 					send_state = true;
-				// DW-2026 if the status is not L_STARTING_SYNC_T, the status is not send.
+				// if the status is not L_STARTING_SYNC_T, the status is not send.
 				else
 					bsr_info(28, BSR_LC_STATE, peer_device, "Not sending state because of old replication state(%s)", bsr_repl_str(repl_state[OLD]));
 			}
@@ -3650,16 +3606,14 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			}
 
 			if (repl_state[OLD] != L_AHEAD && repl_state[NEW] == L_AHEAD &&
-				// BSR-968 also check the status of the peer_device to prevent sending the previous status.
+				// also check the status of the peer_device to prevent sending the previous status.
 				peer_device->repl_state[NOW] == L_AHEAD)
 				send_state = true;
 
 			/* We are in the progress to start a full sync. SyncTarget sets all slots. */
 			if (repl_state[OLD] != L_STARTING_SYNC_T && repl_state[NEW] == L_STARTING_SYNC_T) {
-				// BSR-1067
 				peer_device->repl_state_on_bitmap_queuing = repl_state[NEW];
 				bsr_queue_bitmap_io(device,
-					// DW-1293
 					&bsr_bmio_set_all_or_fast, &abw_start_sync,
 					"set_n_write from StartingSync",
 					BM_LOCK_CLEAR | BM_LOCK_BULK,
@@ -3668,15 +3622,12 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 
 			/* We are in the progress to start a full sync. SyncSource one slot. */
 			if (repl_state[OLD] != L_STARTING_SYNC_S && repl_state[NEW] == L_STARTING_SYNC_S) {
-				// BSR-1067
 				peer_device->repl_state_on_bitmap_queuing = repl_state[NEW];
 				bsr_queue_bitmap_io(device,
-				// DW-1293
 					&bsr_bmio_set_all_or_fast, &abw_start_sync,
 					"set_n_write from StartingSync",
 					BM_LOCK_CLEAR | BM_LOCK_BULK,
 					peer_device);
-				// DW-1447
 				set_bit(SEND_BITMAP_WORK_PENDING, &peer_device->flags);
 			}
 
@@ -3699,7 +3650,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			if (disk_state[OLD] < D_UP_TO_DATE && repl_state[OLD] >= L_SYNC_SOURCE && repl_state[NEW] == L_ESTABLISHED) {
 				send_new_state_to_all_peer_devices(state_change, n_device);
 
-				// BSR-1001 send your uuid to another target node upon resync completion
+				// send your uuid to another target node upon resync completion
 				if (repl_state[OLD] == L_SYNC_TARGET) {
 					struct bsr_peer_device *other_peer_device;
 
@@ -3711,9 +3662,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				}
 			}
 
-			// DW-885
-			// DW-897
-			// DW-907 We should notify our disk state when it goes unsyncable so that peer doesn't request to sync anymore.
+			// We should notify our disk state when it goes unsyncable so that peer doesn't request to sync anymore.
 			//Outdated myself, become D_INCONSISTENT, or became D_UP_TO_DATE tell peers 
 			if (disk_state[OLD] >= D_OUTDATED && disk_state[NEW] >= D_INCONSISTENT &&
 			    disk_state[NEW] != disk_state[OLD] && repl_state[NEW] >= L_ESTABLISHED)
@@ -3743,7 +3692,6 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				put_ldev(__FUNCTION__, device);
 			}
 
-			// BSR-118
 			if (repl_state[OLD] != L_VERIFY_S && repl_state[NEW] == L_VERIFY_S) {
 				if (peer_device->connection->agreed_pro_version >= 114 && isFastInitialSync()) {
 					set_bit(OV_FAST_BM_SET_PENDING, &peer_device->flags);
@@ -3757,7 +3705,6 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 						(unsigned long long)ov_tw << (BM_BLOCK_SHIFT - 10),
 						(unsigned long long)ov_tw);
 
-					// BSR-1299
 					atomic_dec(&resource->will_be_used_vol_ctl_mutex);
 					mod_timer(&peer_device->resync_timer, jiffies);
 				}
@@ -3770,10 +3717,8 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				repl_state[NEW] == L_ESTABLISHED && verify_can_do_stop_sector(peer_device)) {
 				// ov stop
 				if (NULL != peer_device->fast_ov_bitmap) {
-					// BSR-835
 					kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 				}
-				// BSR-997
 				spin_lock_irq(&peer_device->ov_lock);
 				if (!list_empty(&peer_device->ov_skip_sectors_list)) {
 					struct bsr_scope_sector *skipped, *skipped_tmp;
@@ -3800,14 +3745,14 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				/* Inform peers about being unstable...
 				   Maybe it would be a better idea to have the stable bit as
 				   part of the state (and being sent with the state) */
-				// DW-1359 I got unstable since one of my peer goes primary, start resync if need.
+				// I got unstable since one of my peer goes primary, start resync if need.
 				bool bConsiderResync = false;
 
 				if (peer_role[OLD] != R_PRIMARY && peer_role[NEW] == R_PRIMARY &&
 					cstate[OLD] >= C_CONNECTED &&
 					peer_disk_state[NEW] >= D_OUTDATED)
 				{
-					// DW-1359 initial sync will be started if both nodes are inconsistent and peer goes uptodate.
+					// initial sync will be started if both nodes are inconsistent and peer goes uptodate.
 					if (peer_disk_state[OLD] != D_INCONSISTENT ||
 						peer_disk_state[NEW] != D_UP_TO_DATE ||
 						disk_state[OLD] != D_INCONSISTENT)
@@ -3820,18 +3765,17 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			}
 
 			if (send_state) {
-				// BSR-937 fix avoid state change races between change_cluster_wide_state() and w_after_state_change()
+				// fix avoid state change races between change_cluster_wide_state() and w_after_state_change()
 				// set STATE_WORK_PENDING while sending state in w_after_state_change()
 				wait_event(resource->state_work_wait, !test_and_set_bit(STATE_WORK_PENDING, &resource->flags));
 				
-				// BSR-937 init sync won't start if secondary state send after twopc commit primary state
+				// init sync won't start if secondary state send after twopc commit primary state
 				// fix to send role[NEW] state
 				if ((enum bsr_role)new_state.role != resource->role[NEW])
 					new_state.role = resource->role[NEW];
 				
 				bsr_send_state(peer_device, new_state);
 
-				// BSR-937
 				clear_bit(STATE_WORK_PENDING, &resource->flags);
 				wake_up(&resource->state_work_wait);
 			}
@@ -3845,32 +3789,31 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				   ... I was primary
 				   ... the peer that transitioned from primary to secondary
 				*/
-				// BSR-936 if device stable has been updated, send UUID information to "NEW"
+				// if device stable has been updated, send UUID information to "NEW"
 				bsr_send_uuids(peer_device, UUID_FLAG_GOT_STABLE, 0, NEW);
 				put_ldev(__FUNCTION__, device);
 			}
-			// DW-1315 notify peer that I got stable, no resync available in this case.
+			// notify peer that I got stable, no resync available in this case.
 			else if (!device_stable[OLD] && device_stable[NEW] &&
 				repl_state[NEW] >= L_ESTABLISHED &&
 				get_ldev(device))
 			{
-				// BSR-1056
-				// BSR-936 if device stable has been updated, send UUID information to "NEW"
+				// if device stable has been updated, send UUID information to "NEW"
 				bsr_send_uuids(peer_device, (peer_device->disk_state[NOW] > D_UNKNOWN) ? UUID_FLAG_SEND_IT_TO_ME : 0, 0, NEW);
 				put_ldev(__FUNCTION__, device);
 			}
 
-			// DW-1315 I am still unstable but authoritative node's changed, need to notify peers.
+			// I am still unstable but authoritative node's changed, need to notify peers.
 			if(!device_stable[OLD] && !device_stable[NEW] &&
 				authoritative[OLD] != authoritative[NEW] &&
 				get_ldev(device)) {	
-				// DW-1315 peer checks resync availability as soon as it gets UUID_FLAG_AUTHORITATIVE, and replies by sending uuid with both flags UUID_FLAG_AUTHORITATIVE and UUID_FLAG_RESYNC 
-				// BSR-990 set the UUID send criteria to NEW because the change criteria for the authoritative node is NEW
+				// peer checks resync availability as soon as it gets UUID_FLAG_AUTHORITATIVE, and replies by sending uuid with both flags UUID_FLAG_AUTHORITATIVE and UUID_FLAG_RESYNC
+				// set the UUID send criteria to NEW because the change criteria for the authoritative node is NEW
 				bsr_send_uuids(peer_device, (NODE_MASK(peer_device->node_id)&authoritative[NEW]) ? UUID_FLAG_AUTHORITATIVE : 0, 0, NEW);
 				put_ldev(__FUNCTION__, device);
 			}
 
-			// DW-1315 resync availability has been checked in finish_state_change(), abort resync here by changing replication state to L_ESTABLISHED.
+			// resync availability has been checked in finish_state_change(), abort resync here by changing replication state to L_ESTABLISHED.
 			if (test_and_clear_bit(RESYNC_ABORTED, &peer_device->flags)) {
 				bsr_info(152, BSR_LC_RESYNC_OV, peer_device, "Resync will be aborted due to change of state.");
 				clear_bit(B_RS_H_DONE, &peer_device->flags);
@@ -3914,7 +3857,7 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 				put_ldev(__FUNCTION__, device);
 			}
 
-			// DW-1145 propagate uuid when I got connected with primary and established state.
+			// propagate uuid when I got connected with primary and established state.
 			if (repl_state[OLD] < L_ESTABLISHED &&
 				repl_state[NEW] >= L_ESTABLISHED &&
 				peer_role[NEW] == R_PRIMARY)
@@ -4047,7 +3990,6 @@ static int w_after_state_change(struct bsr_work *w, int unused)
 			check_may_resume_io_after_fencing(state_change, n_connection);
 
 		if (peer_role[OLD] == R_PRIMARY &&
-			// DW-891
 			cstate[OLD] == C_CONNECTED && cstate[NEW] >= C_TIMEOUT && cstate[NEW] <= C_PROTOCOL_ERROR) {
 			/* A connection to a primary went down, notify other peers about that */
 			notify_peers_lost_primary(connection);
@@ -4140,8 +4082,8 @@ static void complete_remote_state_change(struct bsr_resource *resource,
 
 			if (t) {
 				break;
-			} else { // DW-1073 The condition evaluated to false after the timeout elapsed, stop waiting for remote state change.
-				// DW-1414 need to acquire req_lock while accessing twopc_parents list.
+			} else { // The condition evaluated to false after the timeout elapsed, stop waiting for remote state change.
+				// need to acquire req_lock while accessing twopc_parents list.
 				spin_lock_irq(&resource->req_lock);
 				__clear_remote_state_change(resource);
 				spin_unlock_irq(&resource->req_lock);
@@ -4185,7 +4127,6 @@ change_peer_state(struct bsr_connection *connection, int vnr,
 	return rv;
 }
 
-// DW-2029
 static enum bsr_state_rv
 conn_send_twopc(struct bsr_resource *resource, struct bsr_connection *connection, struct p_twopc_request *request,
 			int vnr, enum bsr_packet cmd, u64 reach_immediately)
@@ -4228,7 +4169,7 @@ __cluster_wide_request(struct bsr_resource *resource, int vnr, enum bsr_packet c
 	u64 im;
 	unsigned int target_node_id = be32_to_cpu(request->target_node_id);
 
-	// DW-2029 send a twopc request to target node first
+	// send a twopc request to target node first
 	if (target_node_id != -1) {
 		connection = bsr_connection_by_node_id(resource, target_node_id);
 		if (connection) {
@@ -4287,9 +4228,8 @@ static enum bsr_state_rv get_cluster_wide_reply(struct bsr_resource *resource, s
 		if (!test_bit(TWOPC_PREPARED, &connection->flags))
 			continue;
 		if (test_bit(TWOPC_NO, &connection->flags)) {
-			// BSR-797 if a connection error occurs during connection termination twopc processing, TOWPC_NO is ignored..
+			// if a connection error occurs during connection termination twopc processing, TOWPC_NO is ignored..
 			// this is because when all nodes are terminated at the same time, the other node is terminated first during the twopc process and causes an error.
-			// BSR-1369
 			if (!(resource->twopc_prepare_disconnecting &&
 				connection->cstate[NOW] <= C_TEAR_DOWN && connection->cstate[NOW] >= C_TIMEOUT)) {
 				failed_by = connection;
@@ -4447,11 +4387,10 @@ static void twopc_phase2(struct bsr_resource *resource, int vnr,
 	struct bsr_connection *connection;
 	u64 im;
 
-	// DW-2093
 	//unsigned int target_node_id = be32_to_cpu(request->target_node_id);
 	
-	// DW-2093 rollback DW-2029 modifications due to timing problems.
-	// DW-2029 send a twopc request to target node first
+	// Sending the request to the target first caused timing problems.
+	// send a twopc request to target node first
 	//if (target_node_id != -1) {
 	//	connection = drbd_connection_by_node_id(resource, target_node_id);
 	//	if (connection && (reach_immediately & NODE_MASK(connection->peer_node_id)))
@@ -4462,7 +4401,6 @@ static void twopc_phase2(struct bsr_resource *resource, int vnr,
 	for_each_connection_ref(connection, im, resource) {
 		u64 mask = NODE_MASK(connection->peer_node_id);
 
-		// DW-2029
 		//if (target_node_id != -1 && target_node_id == connection->peer_node_id)
 		//	continue;
 
@@ -4524,7 +4462,7 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
     ULONG_PTR start_time;
 	bool have_peers;
 
-	// BSR-1190 if CS_ALREADY_LOCKED is set, it will not be locked again because it is already locked.
+	// if CS_ALREADY_LOCKED is set, it will not be locked again because it is already locked.
 	if (context->flags & CS_ALREADY_LOCKED)
 		begin_state_change_locked(resource, context->flags | CS_LOCAL_ONLY);
 	else
@@ -4535,13 +4473,12 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 		/* Not a cluster-wide state change. */       
 		change(context, PH_LOCAL_COMMIT);
 
-		// BSR-1190
 		if (context->flags & CS_ALREADY_LOCKED) 
 			return end_state_change_locked(resource, false, caller);
 		else
 			return end_state_change(resource, &irq_flags, caller);
 	} else {
-		// BSR-1190 if CS_ALREADY_LOCKED is set, this is incorrect behavior. check CS_ALREADY_LOCKED again.
+		// if CS_ALREADY_LOCKED is set, this is incorrect behavior. check CS_ALREADY_LOCKED again.
 		BUG_ON(context->flags & CS_ALREADY_LOCKED);
 
 		if (!change(context, PH_PREPARE)) {
@@ -4621,7 +4558,7 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 		}
 		target_connection = connection;
 
-		// DW-1204 clear disconnect_flush flag when starting twopc and got target connection.
+		// clear disconnect_flush flag when starting twopc and got target connection.
 		clear_bit(DISCONNECT_FLUSH, &target_connection->transport.flags);
 
 		/* For connect transactions, add the target node id. */
@@ -4663,7 +4600,6 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 	resource->remote_state_change = true;
 	resource->twopc_parent_nodes = 0;
 	resource->twopc_type = TWOPC_STATE_CHANGE;
-	// BSR-1369
 	resource->twopc_prepare_disconnecting = false;
 	reply->initiator_node_id = resource->res_opts.node_id;
 	reply->target_node_id = context->target_node_id;
@@ -4678,8 +4614,7 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 	} else if (context->mask.conn == conn_MASK && context->val.conn == C_DISCONNECTING) {
 		reply->target_reachable_nodes = NODE_MASK(context->target_node_id);
 		reply->reachable_nodes &= ~reply->target_reachable_nodes;
-		// DW-1204 this twopc is for disconnecting.        
-		// BSR-1369
+		// this twopc is for disconnecting.
 		resource->twopc_prepare_disconnecting = true;
 	} else {
 		reply->target_reachable_nodes = reply->reachable_nodes;
@@ -4731,7 +4666,7 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 				(context->mask.conn == conn_MASK && context->val.conn == C_CONNECTED))
 				rv = check_primaries_distances(resource);
 
-			// DW-1231 not allowed multiple primaries.
+			// not allowed multiple primaries.
 			if (context->target_node_id != -1 && (reply->primary_nodes & NODE_MASK(context->target_node_id))) {
 				rcu_read_lock();
 				for_each_connection_rcu(connection, resource) {
@@ -4773,9 +4708,9 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 		}
 	}
 	
-	// DW-1204 sending twopc prepare needs to wait crowded send buffer, takes too much time. no more retry.    
+	// sending twopc prepare needs to wait crowded send buffer, takes too much time. no more retry.
 	if (resource->twopc_prepare_disconnecting
-		&& (rv == SS_TIMEOUT || rv == SS_CONCURRENT_ST_CHG))	// DW-1705 set C_DISCONNECT when the result value is SS_CONCURRENT_ST_CHG
+		&& (rv == SS_TIMEOUT || rv == SS_CONCURRENT_ST_CHG))	// set C_DISCONNECT when the result value is SS_CONCURRENT_ST_CHG
 		 
 	{
 		bsr_warn(49, BSR_LC_TWOPC, resource, "twopc timeout occurred, no more retries");
@@ -4808,17 +4743,16 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 		end_remote_state_change(resource, &irq_flags, context->flags | CS_TWOPC);
 		abort_state_change(resource, &irq_flags, caller);
 		
-		// DW-1545 Modified to not display error messages and errors to users
+		// Modified to not display error messages and errors to users
 		rv = SS_NOTHING_TO_DO; 
 		return rv;
 	}
 
 
-	// DW-1204 twopc prepare has been sent, I must send twopc commit also, need to flush send buffer.
+	// twopc prepare has been sent, I must send twopc commit also, need to flush send buffer.
 	if (resource->twopc_prepare_disconnecting && target_connection)
 		set_bit(DISCONNECT_FLUSH, &target_connection->transport.flags);
 
-	// BSR-1369
 	if (resource->twopc_prepare_disconnecting)
 		resource->twopc_prepare_disconnecting = false;
 
@@ -4837,7 +4771,7 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 			  resource->res_opts.node_id,
 			  context->target_node_id);
 
-	// BSR-937 fix avoid state change races between change_cluster_wide_state() and w_after_state_change()
+	// fix avoid state change races between change_cluster_wide_state() and w_after_state_change()
 	// set STATE_WORK_PENDING while sending commits and changing local state
 	wait_event(resource->state_work_wait, !test_and_set_bit(STATE_WORK_PENDING, &resource->flags));
 
@@ -4854,12 +4788,10 @@ change_cluster_wide_state(bool (*change)(struct change_context *, enum change_ph
 				R_PRIMARY : R_SECONDARY;
 			__change_peer_role(target_connection, target_role, __FUNCTION__);
 		}
-		// BSR-937
 		clear_bit(STATE_WORK_PENDING, &resource->flags);
 		wake_up(&resource->state_work_wait);
 		rv = end_state_change(resource, &irq_flags, caller);
 	} else {
-		// BSR-937	
 		clear_bit(STATE_WORK_PENDING, &resource->flags);
 		wake_up(&resource->state_work_wait);
 		abort_state_change(resource, &irq_flags, caller);
@@ -5022,7 +4954,7 @@ void twopc_end_nested(struct bsr_resource *resource, enum bsr_packet cmd, bool a
 	LIST_HEAD(parents);
 
 	spin_lock_irq(&resource->req_lock);
-	// DW-1257 infinite loop when twopc_work.cb = NULL, resolve linbit patching 04f979d3
+	// infinite loop when twopc_work.cb = NULL, resolve linbit patching 04f979d3
 	twopc_reply = resource->twopc_reply;
 	if (twopc_reply.tid){
 		resource->twopc_prepare_reply_cmd = cmd;
@@ -5031,23 +4963,21 @@ void twopc_end_nested(struct bsr_resource *resource, enum bsr_packet cmd, bool a
 	if (as_work)
 		resource->twopc_work.cb = NULL;
 
-	// DW-1414 postpone releasing req_lock until get all connections to send twopc reply.
+	// postpone releasing req_lock until get all connections to send twopc reply.
 	//spin_unlock_irq(&resource->req_lock);
 
 	if (!twopc_reply.tid){
 		bsr_info(46, BSR_LC_TWOPC, resource, "!twopc_reply.tid = %u result: %s", twopc_reply.tid, bsr_packet_name(cmd));
-		// DW-1414
 		spin_unlock_irq(&resource->req_lock);
 
 		return;
 	}
 
-	// DW-1414 postpone releasing req_lock until get all connections to send twopc reply.
+	// postpone releasing req_lock until get all connections to send twopc reply.
 	// get connection count from twopc_parent_list.
 	list_for_each_entry_safe_ex(struct bsr_connection, twopc_parent, tmp, &parents, twopc_parent_list) {
 		if (&twopc_parent->twopc_parent_list == twopc_parent->twopc_parent_list.next) {
 			bsr_err(47, BSR_LC_TWOPC, resource, "Failed to send twopc reply due to connected to twopc not found");
-			// DW-1480
 			list_del(&twopc_parent->twopc_parent_list);
 			spin_unlock_irq(&resource->req_lock);
 			return;
@@ -5062,7 +4992,7 @@ void twopc_end_nested(struct bsr_resource *resource, enum bsr_packet cmd, bool a
 	}
 
 	// allocate memory for connection pointers.
-	// BSR-427 fix hang. change GFP_KERNEL flag to GFP_ATOMIC
+	// fix hang. change GFP_KERNEL flag to GFP_ATOMIC
 	connections = (struct bsr_connection**)bsr_kmalloc(sizeof(struct bsr_connection*) * connectionCount, GFP_ATOMIC, 'D8SB');
 	if (connections == NULL) {
 		spin_unlock_irq(&resource->req_lock);
@@ -5087,7 +5017,6 @@ void twopc_end_nested(struct bsr_resource *resource, enum bsr_packet cmd, bool a
 		if (twopc_reply.is_disconnect)
 			set_bit(DISCONNECT_EXPECTED, &twopc_parent->flags);
 		bsr_send_twopc_reply(twopc_parent, cmd, &twopc_reply);
-		// DW-1480
 		list_del(&twopc_parent->twopc_parent_list);
 		kref_debug_put(&twopc_parent->kref_debug, 9);
 		kref_put(&twopc_parent->kref, bsr_destroy_connection);
@@ -5177,7 +5106,6 @@ static void __change_role(struct change_role_context *role_context)
 		if (role == R_PRIMARY && force) {
 			if (device->disk_state[NEW] < D_UP_TO_DATE &&
 				device->disk_state[NEW] >= D_INCONSISTENT 
-				// DW-1155 
 				/* If Force-Primary, change the disk state to D_UP_TO_DATE. Do not consider a peer_disks. */
 				/* && !has_up_to_date_peer_disks(device) */
 			) {
@@ -5218,7 +5146,7 @@ enum bsr_state_rv change_role(struct bsr_resource *resource,
 			.val = { { .role = role } },
 			.target_node_id = -1,
 			.flags = flags | CS_SERIALIZE,
-			// DW-1233 send TWOPC packets to other nodes before updating the local state
+			// send TWOPC packets to other nodes before updating the local state
 			.change_local_state_last = true,
 			.err_str = err_str,
 		},
@@ -5300,7 +5228,6 @@ void __outdate_myself(struct bsr_resource *resource)
 	struct bsr_device *device;
 	int vnr;
 
-	// DW-663 
 	if (resource->role[NOW] == R_PRIMARY)
 		return;
 
@@ -5330,11 +5257,11 @@ static bool device_has_peer_devices_with_disk(struct bsr_device *device, enum ch
 			/* We expect to receive up-to-date UUIDs soon.
 			   To avoid a race in receive_state, "clear" uuids while
 			   holding req_lock. I.e. atomic with the state change */
-			// DW-1321 just clear uuids once, not twice because sometimes peer uuid comes eariler than local state change
+			// just clear uuids once, not twice because sometimes peer uuid comes eariler than local state change
 			if (phase == PH_PREPARE)
 				peer_device->uuids_received = false;
 
-			// DW-1263 the peers that has disk state lower than D_NEGOTIATING can't be negotiated with, skip this peer.
+			// the peers that has disk state lower than D_NEGOTIATING can't be negotiated with, skip this peer.
 			if (peer_device->disk_state[NOW] < D_NEGOTIATING)
 				continue;
 
@@ -5695,7 +5622,7 @@ enum bsr_state_rv change_repl_state(const char* caller, struct bsr_peer_device *
 			.mask = { { .conn = conn_MASK } },
 			.val = { { .conn = new_repl_state } },
 			.target_node_id = peer_device->node_id,
-			// DW-954 send TWOPC_COMMIT packets to other nodes before updating the local state
+			// send TWOPC_COMMIT packets to other nodes before updating the local state
 			.change_local_state_last = true,
 			.flags = flags
 		},
@@ -5709,7 +5636,6 @@ enum bsr_state_rv stable_change_repl_state(const char* caller, struct bsr_peer_d
 					    enum bsr_repl_state repl_state,
 					    enum chg_state_flags flags)
 {
-	// DW-1605
 	enum bsr_state_rv rv = SS_SUCCESS;
 	stable_state_change(rv, peer_device->device->resource,
 		change_repl_state(caller, peer_device, repl_state, flags));

@@ -35,8 +35,8 @@ enum yytokentype {
 	TK_GLOBAL = 258,
 	TK_RESOURCE,
 	TK_ON,
-	TK_ON_WINDOWS,	/* BSR-867 add platform-based host keyword*/
-	TK_ON_LINUX,	/* BSR-867 */
+	TK_ON_WINDOWS,	/* add platform-based host keyword*/
+	TK_ON_LINUX,
 	TK_STACKED,
 	TK_NET,
 	TK_DISK,
@@ -54,7 +54,7 @@ enum yytokentype {
 	TK_META_DISK,
 	TK_FLEX_META_DISK,
 	TK_NODE_ID,
-	TK_NODE_NAME, /* BSR-859 */
+	TK_NODE_NAME,
 	TK_MINOR_COUNT,
 	TK_IPADDR,
 	TK_INTEGER,
@@ -67,13 +67,13 @@ enum yytokentype {
 	TK__THIS_HOST,
 	TK__REMOTE_HOST,
 	TK__PEER_NODE_ID,
-	TK__PEER_NODE_NAME, /* BSR-859 */
+	TK__PEER_NODE_NAME,
 	TK__IS_STANDALONE,
 	TK_PROXY,
 	TK_INSIDE,
 	TK_OUTSIDE,
-	TK_PUBLIC_INSIDE, /* BSR-1514 */
-	TK_PUBLIC_OUTSIDE, /* BSR-1514 */
+	TK_PUBLIC_INSIDE,
+	TK_PUBLIC_OUTSIDE,
 	TK_MEMLIMIT,
 	TK_ERR_STRING_TOO_LONG,
 	TK_ERR_DQSTRING_TOO_LONG,
@@ -81,15 +81,15 @@ enum yytokentype {
 	TK_SCI,
 	TK_SDP,
 	TK_SSOCKS,
-	TK_PUBLIC_ADDRESS,	/* BSR-1433 address of the node to which another node attempts to connect */
+	TK_PUBLIC_ADDRESS,	/* address of the node to which another node attempts to connect */
 	TK_IPV4,
 	TK_IPV6,
 	TK_IPADDR6,
 	TK_INCLUDE,
 	TK_BWLIMIT,
 	TK_FLOATING,
-	TK_FLOATING_WINDOWS,	/* BSR-867 add platform-based host keyword*/
-	TK_FLOATING_LINUX,		/* BSR-867 */
+	TK_FLOATING_WINDOWS,	/* add platform-based host keyword*/
+	TK_FLOATING_LINUX,
 	TK_VOLUME,
 	TK_CMD_TIMEOUT_SHORT,
 	TK_CMD_TIMEOUT_MEDIUM,
@@ -104,12 +104,12 @@ enum yytokentype {
 	TK_TEMPLATE_FILE,
 	TK_PATH,
 	TK_UDEV_ALWAYS_USE_VNR,
-	TK_LONG_INTEGER, // BSR-845
-	TK_HOSTNAME, // BSR-1387
-	TK_GROUP, // BSR-1409
-	TK_GROUPS, // BSR-1409
-	TK__PEER_NODE_GROUP, // BSR-1409
-	TK_USERDATA, // BSR-1635
+	TK_LONG_INTEGER,
+	TK_HOSTNAME,
+	TK_GROUP,
+	TK_GROUPS,
+	TK__PEER_NODE_GROUP,
+	TK_USERDATA,
 };
 
 typedef struct YYSTYPE {

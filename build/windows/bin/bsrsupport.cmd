@@ -4,17 +4,10 @@
 
 @echo off
 
-@rem BSR-1053
 setlocal EnableDelayedExpansion
 
-for /f "tokens=*" %%a in ('bsrcon /get_log_path') do set BSR_LOG_DIR=%%a
-@rem BSR-1215
-for /f "tokens=*" %%a in ('bsrmon /get file_path') do set BSRMON_DIR=%%a
-
-@rem BSR-1260
-set BSRMON_DIR=%BSRMON_DIR:path : =%
-@rem BSR-1624 bsrmon returns a trailing "\"; trim it so xcopy source does not become "\\*".
-if "%BSRMON_DIR:~-1%"=="\" set BSRMON_DIR=%BSRMON_DIR:~0,-1%
+set "BSR_LOG_DIR=%~dp0..\log"
+for /f "tokens=2,*" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Services\bsrvflt" /v log_path 2^>nul') do if /i "%%A"=="REG_SZ" set "BSR_LOG_DIR=%%B"
 set bsrsupport_log="%BSR_LOG_DIR%\bsrsupport.log"
 
 echo [%date%_%time%] [bsrsupport] start. > %bsrsupport_log%
@@ -24,15 +17,15 @@ set OLDDIR=%CD%
 set SUPPORT_HOME=%BSR_PATH%\..\support
 set OUTPUT_HOME=%SUPPORT_HOME%\%COMPUTERNAME%
 
-@rem BSR-976 add option to exclude system log collection to bsrsupport
-@rem BSR-1117 add bsrsupport options --exclude-system-log, --exclude-perfmon
+@rem add option to exclude system log collection to bsrsupport
+@rem add bsrsupport options --exclude-system-log, --exclude-perfmon
 for %%x in (%*) do (
 	if "%%x" == "-exclude_systemlog" (
 		set EXCLUDE_SYSLOG=true
 	) else if "%%x" == "--exclude-system-log" (
 		set EXCLUDE_SYSLOG=true
 	) else if "%%x" == "--exclude-perfmon" (
-		set EXCLUDE_PERFMON=true
+		rem Accepted for compatibility.
 	) else (
 		set CORE_FILE_PATH=%%x
 	)
@@ -67,7 +60,7 @@ call :logging "[GetBSRInfo] start."
 call :GetBSRInfo
 call :logging "[GetBSRInfo] complete."
 
-@rem BSR-976 add option to exclude system log collection to bsrsupport
+@rem add option to exclude system log collection to bsrsupport
 if "%EXCLUDE_SYSLOG%" == "true" (
 	call :logging "Skip collection of system log."
 ) else (
@@ -81,9 +74,6 @@ if "%EXCLUDE_SYSLOG%" == "true" (
 call :logging "[GetBSRStatus] start."
 call :GetBSRStatus
 call :logging "[GetBSRStatus] complete."
-call :logging "[GetBSRDebugInfo] start."
-call :GetBSRDebugInfo
-call :logging "[GetBSRDebugInfo] complete."
 
 call :logging "[Archive] start."
 call :Archive
@@ -110,7 +100,7 @@ exit /B %ERRORLEVEL%
     set BSR_DIR=%OUTPUT_HOME%\BSR
     if not exist "%BSR_DIR%" ( mkdir "%BSR_DIR%" )
 
-	@rem BSR-1264 include directories when compressed
+	@rem include directories when compressed
     "%BSR_PATH%\..\support\zip" -1 "%BSR_DIR%\%CORE_ARCHIVE_NAME%" %1
 
     if %ERRORLEVEL% EQU 0 (
@@ -208,16 +198,12 @@ exit /B 0
     if not exist "%BSR_DIR%" ( mkdir "%BSR_DIR%" )
     if not exist "%BSR_DIR%\etc" ( mkdir "%BSR_DIR%\etc" )
     if not exist "%BSR_DIR%\log" ( mkdir "%BSR_DIR%\log" )
-    if not "%EXCLUDE_PERFMON%" == "true" (
-        if not exist "%BSR_DIR%\perfmon" ( mkdir "%BSR_DIR%\perfmon" )
-    )
 
     if not exist "%BSR_DIR%\bin" ( mkdir "%BSR_DIR%\bin" )
 
     xcopy "%BSR_PATH%\..\etc\*" "%BSR_DIR%\etc" /e /h /k
     call :logging "Get bsr config"
 
-    @rem BSR-1117
     xcopy "%BSR_LOG_DIR%\bsr.log*" "%BSR_DIR%\log" /k 2> nul
     xcopy "%BSR_LOG_DIR%\bsradm.log*" "%BSR_DIR%\log" /k 2> nul
     xcopy "%BSR_LOG_DIR%\bsrsetup.log*" "%BSR_DIR%\log" /k 2> nul
@@ -227,12 +213,6 @@ exit /B 0
     xcopy "%BSR_LOG_DIR%\rc_start.log*" "%BSR_DIR%\log" /k 2> nul
     xcopy "%BSR_LOG_DIR%\rc_stop.log*" "%BSR_DIR%\log" /k 2> nul
     call :logging "Get bsr log"
-    if "%EXCLUDE_PERFMON%" == "true" (
-        call :logging "Skip collection of perfmon log."
-    ) else (
-        xcopy "%BSRMON_DIR%\*" "%BSR_DIR%\perfmon" /e /h /k 2> nul
-        call :logging "Get bsr perfmon log"
-    )
     
 
     xcopy "%BSR_PATH%\..\bin\*.pdb" "%BSR_DIR%\bin" /e /h /k
@@ -377,56 +357,6 @@ exit /B 0
     call :logging "show.txt"
 exit /b 0
 
-@rem BSR-675 add debug info to support file
-:GetBSRDebugInfo
-
-setlocal EnableDelayedExpansion
-    call :logging "Get BSR debug information..."
-    set DEBUG_DIR=%OUTPUT_HOME%\Debuginfo
-
-    if not exist "%DEBUG_DIR%" ( mkdir "%DEBUG_DIR%" )
-	bsrmon /debug version > "%DEBUG_DIR%\version.txt"
-	for /f "usebackq tokens=*" %%a in (`bsradm sh-resource all`) do (
-		set res=%%a
-		set res_dir=!DEBUG_DIR!\!res!
-		if not exist "!res_dir!" ( mkdir "!res_dir!" )
-		echo !res_dir!
-		bsrmon /debug in_flight_summary %%a > "!res_dir!\in_flight_summary.txt" 2> nul
-		bsrmon /debug state_twopc %%a > "!res_dir!\state_twopc.txt" 2> nul
-		
-		for /f "usebackq tokens=*" %%b in (`bsradm sh-peer-node-id !res!`) do (
-			set conn=%%b
-			set conn_dir=!res_dir!\connections\!conn!
-			if not exist "!conn_dir!" ( mkdir "!conn_dir!" )
-			bsrmon /debug callback_history !res! !conn! > "!conn_dir!\callback_history.txt" 2> nul
-			bsrmon /debug debug !res! !conn! > "!conn_dir!\debug.txt" 2> nul
-			bsrmon /debug conn_oldest_requests !res! !conn! > "!conn_dir!\conn_oldest_requests.txt" 2> nul
-			bsrmon /debug transport !res! !conn! > "!conn_dir!\transport.txt" 2> nul
-			for /f "usebackq tokens=*" %%c in (`bsradm bsradm sh-dev-vnr !res!`) do (
-				set peer=%%c
-				set peer_dir=!conn_dir!\!peer!
-				if not exist "!peer_dir!" ( mkdir "!peer_dir!" )
-				bsrmon /debug proc_bsr !res! !conn! !peer! > "!peer_dir!\proc_bsr.txt" 2> nul
-				bsrmon /debug resync_extents !res! !conn! !peer! > "!peer_dir!\resync_extents.txt" 2> nul
-				
-			)
-		
-		)
-		
-		for /f "usebackq tokens=*" %%c in (`bsradm sh-dev-vnr !res!`) do (
-			set vnr=%%c
-			set vnr_dir=!res_dir!\volumes\!vnr!
-			if not exist "!vnr_dir!" ( mkdir "!vnr_dir!" )
-			bsrmon /debug act_log_extents !res! !vnr! > "!vnr_dir!\act_log_extents.txt" 2> nul
-			bsrmon /debug data_gen_id !res! !vnr! > "!vnr_dir!\data_gen_id.txt" 2> nul
-			bsrmon /debug ed_gen_id !res! !vnr! > "!vnr_dir!\ed_gen_id.txt" 2> nul
-			bsrmon /debug io_frozen !res! !vnr! > "!vnr_dir!\io_frozen.txt" 2> nul
-			bsrmon /debug dev_oldest_requests !res! !vnr! > "!vnr_dir!\dev_oldest_requests.txt" 2> nul
-		)	
-	)
-endlocal
-exit /b 0
-
 :Archive
     call :logging "Archive files..."
 
@@ -446,7 +376,6 @@ exit /B 0
 
 
 :logging
-    @rem BSR-1130
     echo %~1
     echo [%date%_%time%] %~1 >> %bsrsupport_log%
 exit /B 0

@@ -1,4 +1,4 @@
-// BSR-1006 rhel 9.0 (5.14.0-70.13.1.el9_0.x86_64)
+// rhel 9.0 (5.14.0-70.13.1.el9_0.x86_64)
 #include <linux/blkdev.h>
 
 blk_qc_t bsr_submit_bio(struct bio *bio)

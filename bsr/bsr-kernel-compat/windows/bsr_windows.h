@@ -47,12 +47,11 @@
 #define BSR_GENERIC_POOL_TAG       ((ULONG)'dbrd')
 
 #define BSR_EVENT_SOCKET_STRING	"BSR_EVENTS"		/// used in NETLINK
-// DW-2170
 #define BSR_DAEMON_SOCKET_STRING	"BSR_DAEMON"		/// used in DAEMON
 
 //#define _WIN_WPP
 #define _WIN_HANDLER_TIMEOUT	// call_usermodehelper timeout
-#define WIN_AL_BUG_ON // DW-1513 Macro to print LRU
+#define WIN_AL_BUG_ON // Macro to print LRU
 
 #ifdef _WIN_WPP
 #define WPP_CONTROL_GUIDS \
@@ -82,8 +81,8 @@
 #define	KERN_NOTICE				"<5>"	/* normal but significant condition	*/
 #define	KERN_INFO				"<6>"	/* informational			*/
 #define	KERN_DEBUG				"<7>"	/* debug-level messages			*/
-#define KERN_OOS				"<8>"	/* DW-1153: debug-oos */
-#define KERN_LATENCY			"<9>"	/* DW-1961 feature log */
+#define KERN_OOS				"<8>"	/* debug-oos */
+#define KERN_LATENCY			"<9>"	/* feature log */
 
 #define smp_mb()				KeMemoryBarrier() 
 #define smp_rmb()				KeMemoryBarrier()
@@ -134,7 +133,6 @@
 #define BIO_RW_FAILFAST_DRIVER		9
 #define BIO_RW_NOIDLE				10
 
-// DW-1538
 #define REQ_RAHEAD		(1UL << BIO_RW_AHEAD)
 
 #define KBUILD_MODNAME      __FILE__
@@ -234,7 +232,7 @@ enum rq_flag_bits {
 #define EHOSTUNREACH			30
 #define EBADR					31
 #define EADDRINUSE              32
-#define EINVALADDR              33	// DW-1272 STATUS_INVALID_ADDRESS_COMPONENT
+#define EINVALADDR              33	// STATUS_INVALID_ADDRESS_COMPONENT
 #define	EOVERFLOW				75	/* Value too large for defined data type */ // from linux 2.6.32.61
 #define	ESTALE					116	/* Stale NFS file handle */
 #define ECONNABORTED			130 /* Software caused connection abort */ 
@@ -298,7 +296,6 @@ enum km_type {
 
 typedef unsigned int                fmode_t;
 
-// BSR-1112
 #define LOG_PATH_REG_VALUE_NAME L"log_path"
 #define LOG_LV_REG_VALUE_NAME	L"log_level"
 #define LOG_FILE_MAX_REG_VALUE_NAME	L"log_file_max_count"
@@ -320,7 +317,6 @@ extern void printk_cleanup(void);
 #ifdef _WIN_EVENTLOG
 #define bsr_logger_init()		printk_init();
 #define bsr_logger_cleanup()	printk_cleanup();
-// BSR-648	
 #define printk(format, ...)   \
     __printk(__FUNCTION__, -1/*not used*/, -1/*not used*/, BSR_LC_ETC, format, __VA_ARGS__)
 #else
@@ -506,8 +502,8 @@ struct gendisk
 	struct request_queue *queue;
     const struct block_device_operations *fops;
     void *private_data;
-	struct bsr_device*		bsr_device;			// DW-1300 the only point to access bsr device from volume extension.
-	EX_SPIN_LOCK			bsr_device_ref_lock;	// DW-1300 to synchronously access bsr_device. this lock is used when both referencing(shared) and deleting(exclusive) bsr device.
+	struct bsr_device*		bsr_device;			// the only point to access bsr device from volume extension.
+	EX_SPIN_LOCK			bsr_device_ref_lock;	// to synchronously access bsr_device. this lock is used when both referencing(shared) and deleting(exclusive) bsr device.
 	PVOLUME_EXTENSION pDeviceExtension;
 	void * part0; 
 };
@@ -519,7 +515,7 @@ struct block_device {
 	// Otherwise, if the block device descriptor refers to a whole disk
 	// the bd_contains field points to the block device descriptor itself ...
 	// FROM Understanding the Linux Kernel, 3rd Edition
-	struct block_device *	bd_parent;			// DW-1109 it points the block device whose bd_contains points me.
+	struct block_device *	bd_parent;			// it points the block device whose bd_contains points me.
 	struct block_device *	bd_contains;
 	struct gendisk * bd_disk;
     unsigned long long d_size; // volume size in bytes
@@ -585,8 +581,8 @@ struct bio {
 	unsigned int			bi_max_vecs;    /* max bvl_vecs we can hold */
 	struct bio_vec			bi_io_vec[1]; // only one!!!
 	UCHAR					MasterIrpStackFlags; //Stack Location's Flag
-	LONGLONG				flush_ts;		// DW-1961
-	ktime_t					io_start_kt; // BSR-687
+	LONGLONG				flush_ts;
+	ktime_t					io_start_kt;
 };
 
 struct bio_set {
@@ -618,7 +614,7 @@ extern void bio_put(struct bio *);
 extern void bio_free(struct bio *bio); 
 extern void bio_endio(struct bio *, int);
 extern int bio_add_page(struct bio *bio, struct page *page, unsigned int len,unsigned int offset);
-extern int submit_bio(struct bio *bio); // DW-1538
+extern int submit_bio(struct bio *bio);
 extern void bio_endio(struct bio *bio, int error);
 
 #define bio_get(bio)			atomic_inc(&(bio)->bi_cnt) 
@@ -719,7 +715,7 @@ struct task_struct {
 
 extern mempool_t *mempool_create(int min_nr, void *alloc_fn, void *free_fn, void *pool_data);
 extern mempool_t *mempool_create_page_pool(int min_nr, int order);
-// BSR-247 mempool_create_slab_pool() function does not use a memory pool.
+// mempool_create_slab_pool() function does not use a memory pool.
 extern mempool_t *mempool_create_slab_pool(int size, ULONG tag);
 extern void * mempool_alloc(mempool_t *pool, gfp_t gfp_mask);
 extern void mempool_free(void *req, void *mempool);
@@ -791,7 +787,7 @@ struct request_queue {
 	struct backing_dev_info backing_dev_info;
 	spinlock_t *queue_lock; // _WIN: unused.
 	unsigned short logical_block_size;
-	// DW-1406 max_hw_sectors must be 64bit variable since it can be bigger than 4gb.
+	// max_hw_sectors must be 64bit variable since it can be bigger than 4gb.
 	unsigned long long max_hw_sectors;
     struct queue_limits limits; 
 };
@@ -800,9 +796,9 @@ static __inline ULONG_PTR JIFFIES()
 {
 	LARGE_INTEGER Elapse, Qpc;
 
-	// BSR-38 KeQueryPerformanceCounter() returns a 64-bit integer that represents the current value of a high-resolution monotonically nondecreasing counter.
+	// KeQueryPerformanceCounter() returns a 64-bit integer that represents the current value of a high-resolution monotonically nondecreasing counter.
 	Qpc = KeQueryPerformanceCounter(NULL);
-	// BSR-38 calculate in milli-seconds.
+	// calculate in milli-seconds.
 	Elapse.QuadPart = Qpc.QuadPart * 1000 / g_frequency.QuadPart;
 
 	return (ULONG_PTR)Elapse.QuadPart;
@@ -896,7 +892,7 @@ extern long schedule_ex(wait_queue_head_t *q, long timeout, char *func, int line
 			                                                                                                            { \
 				break; \
 																														} \
-			schedule(&wq, 1, __func, __line); /*  // DW-105 workaround: 1 ms polling  */ \
+			schedule(&wq, 1, __func, __line); /* workaround: 1 ms polling  */ \
 																				} \
 										} while(false)
 
@@ -927,7 +923,7 @@ extern long schedule_ex(wait_queue_head_t *q, long timeout, char *func, int line
 				ret = 0;\
 				break;\
 																					}\
-			schedule(&wq, 100, __FUNCTION__, __LINE__); /*  // DW-105 workaround: 1 ms polling  */ \
+			schedule(&wq, 100, __FUNCTION__, __LINE__); /* workaround: 1 ms polling  */ \
 														}  \
 								} while(false)
 
@@ -961,7 +957,6 @@ extern long schedule_ex(wait_queue_head_t *q, long timeout, char *func, int line
         sig = __ret; \
 			    } while(false)
 
-// DW-552
 #define wait_event_interruptible_timeout(ret, wq, condition, to) \
     do {\
         int t = 0;\
@@ -1087,12 +1082,12 @@ typedef struct crypto_tfm  crypto_tfm;
 
 extern void *crypto_alloc_tfm(char *name, u32 mask);
 extern unsigned int crypto_tfm_alg_digestsize(struct crypto_tfm *tfm);
-extern int generic_make_request(struct bio *bio); // DW-649 return value is changed for error handling 2015.12.08
+extern int generic_make_request(struct bio *bio); // return value is changed for error handling 2015.12.08
 
 extern int call_usermodehelper(char *path, char **argv, char **envp, unsigned int wait);
 
 extern void * ERR_PTR(long error);
-// DW-1952 modify to use data type for 32-bit/64-bit address
+// modify to use data type for 32-bit/64-bit address
 extern long PTR_ERR(const void *ptr);
 extern bool IS_ERR_OR_NULL(const void *ptr);
 extern bool IS_ERR(void *err);
@@ -1129,7 +1124,7 @@ extern int g_daemon_tcp_port;
 extern WCHAR g_ver[];
 
 #ifdef _WIN_HANDLER_TIMEOUT
-// BSR-1273 The default value is 5000ms and the unit is ms.
+// The default value is 5000ms and the unit is ms.
 atomic_t g_handler_timeout; 
 int g_handler_retry;
 #endif
@@ -1179,15 +1174,12 @@ extern NTSTATUS FsctlUnlockVolume(unsigned int minor);
 extern NTSTATUS FsctlFlushVolume(unsigned int minor);
 extern NTSTATUS FsctlCreateVolume(unsigned int minor);
 
-// DW-1327
 extern NTSTATUS NotifyCallbackObject(PWSTR pszCallbackName, PVOID pParam);
 extern NTSTATUS SetBsrlockIoBlock(PVOLUME_EXTENSION pVolumeExtension, bool bBlock);
-// DW-1317
 extern bool ChangeVolumeReadonly(unsigned int minor, bool set);
 #endif
 
 extern KSTART_ROUTINE InitWskNetlink;
-// BSR-109
 #if 0
 extern KSTART_ROUTINE monitor_mnt_change;
 extern NTSTATUS start_mnt_monitor();
@@ -1223,7 +1215,6 @@ extern NTSTATUS _QueryVolumeNameRegistry(_In_ PMOUNTDEV_UNIQUE_ID pmuid, _Out_ P
 extern void NTAPI NetlinkServerThread(PVOID p);
 extern struct block_device * create_bsr_block_device(IN OUT PVOLUME_EXTENSION pvext);
 extern void delete_bsr_block_device(struct kref *kref);
-// DW-1300
 extern struct bsr_device *get_device_with_vol_ext(PVOLUME_EXTENSION pvext, bool bCheckRemoveLock);
 extern BOOLEAN do_add_minor(unsigned int minor);
 extern void bsrFreeDev(PVOLUME_EXTENSION pDeviceExtension);
@@ -1493,14 +1484,12 @@ NTSTATUS SaveCurrentValue(PCWSTR valueName, int value);
 
 BOOLEAN gbShutdown;
 
-// DW-1469
 int bsr_resize(struct bsr_device *device);
 
 extern char *kvasprintf(int flags, const char *fmt, va_list args);
 bool IsDiskError();
 void msleep(int millisecs);
 
-// BSR-874
 void add_untagged_mem_usage(LONGLONG a);
 void sub_untagged_mem_usage(LONGLONG a);
 

@@ -161,7 +161,7 @@ InitWskData(
 	ASSERT(pIrp);
 	ASSERT(CompletionEvent);
 
-	// DW-1316 use raw irp.
+	// use raw irp.
 	if (bRawIrp) {
 		*pIrp = ExAllocatePoolWithTag(NonPagedPool, IoSizeOfIrp(1), 'FFSB');
 		if (!*pIrp) {
@@ -194,7 +194,7 @@ InitWskNoWaitData(
 {
 	ASSERT(pIrp);
 
-	// DW-1316 use raw irp.
+	// use raw irp.
 	if (bRawIrp) {
 		*pIrp = ExAllocatePoolWithTag(NonPagedPool, IoSizeOfIrp(1), '9FSB');
 		if (!*pIrp) {
@@ -243,7 +243,7 @@ InitWskBuffer(
 	add_untagged_mdl_mem_usage(Buffer, BufferSize);
 
     try {
-		// DW-1223 Locking with 'IoWriteAccess' affects buffer, which causes infinite I/O from ntfs when the buffer is from mdl of write IRP.
+		// Locking with 'IoWriteAccess' affects buffer, which causes infinite I/O from ntfs when the buffer is from mdl of write IRP.
 		// we need write access for receiver, since buffer will be filled.
 		
 		MmProbeAndLockPages(WskBuffer->Mdl, KernelMode, bWriteAccess?IoWriteAccess:IoReadAccess);
@@ -264,7 +264,7 @@ __in PWSK_BUF WskBuffer
 )
 {
 	ASSERT(WskBuffer);
-	// DW-1882 If MmProbeAndLockPages fails, do not call the Unlock function.
+	// If MmProbeAndLockPages fails, do not call the Unlock function.
 	if (WskBuffer->Mdl->MdlFlags & MDL_PAGES_LOCKED)
 		MmUnlockPages(WskBuffer->Mdl);
 	IoFreeMdl(WskBuffer->Mdl);
@@ -433,10 +433,10 @@ CloseSocket(
 	Status = ((PWSK_PROVIDER_BASIC_DISPATCH) WskSocket->Dispatch)->WskCloseSocket(WskSocket, Irp);
 	if (Status == STATUS_PENDING) {
 		Status = KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, &nWaitTime);
-		if (STATUS_TIMEOUT == Status) { // DW-1316 detour WskCloseSocket hang in Win7/x86.
+		if (STATUS_TIMEOUT == Status) { // detour WskCloseSocket hang in Win7/x86.
 			bsr_info(44, BSR_LC_SOCKET, NO_OBJECT,"Timeout... Cancel WskCloseSocket:%p. maybe required to patch WSK Kernel. (irp:%p)", WskSocket, Irp);
 			IoCancelIrp(Irp);
-			// DW-1388 canceling must be completed before freeing the irp.
+			// canceling must be completed before freeing the irp.
 			KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, NULL);
 		}
 		Status = Irp->IoStatus.Status;
@@ -484,7 +484,7 @@ Connect(
 	sub_untagged_mem_usage(IoSizeOfIrp(1));
 
 	if (NT_SUCCESS(Status)) {
-		// DW-1844 set connection status to WSK_ESTABLISHED
+		// set connection status to WSK_ESTABLISHED
 		pSock->sk_state = WSK_ESTABLISHED;
 	}
 
@@ -561,7 +561,7 @@ CreateSocketConnect(
 				NULL,
 				Irp);
 	if (Status == STATUS_PENDING) {
-		// DW-1689 Timeout(Adjusted from 3 sec to 2 sec) handling for WskSocketConnect.
+		// Timeout(Adjusted from 3 sec to 2 sec) handling for WskSocketConnect.
 		LARGE_INTEGER nWaitTime = { 0, };
 		nWaitTime.QuadPart = -2 * 1000 * 1000 * 10;	// 2s
 		if ((Status = KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, &nWaitTime)) == STATUS_TIMEOUT) {
@@ -617,7 +617,7 @@ __in PVOID			Context
 		KeSetEvent(SendParam->Event, IO_NO_INCREMENT, FALSE);
 	} 
 
-	// BSR-879 to prevent memory leaks and deduplication, the flag(CompletionRoutineCalled) is used to release the completion function and its last called logic
+	// to prevent memory leaks and deduplication, the flag(CompletionRoutineCalled) is used to release the completion function and its last called logic
 	if (atomic_dec_and_test(SendParam->CompletionRoutineCalled)) {
 		ExFreePool(SendParam->Event);
 		ExFreePool(SendParam->CompletionRoutineCalled);
@@ -667,7 +667,7 @@ __in  BOOLEAN	bWriteAccess
 	add_untagged_mdl_mem_usage(Buffer, BufferSize);
 
 	try {
-		// DW-1223 Locking with 'IoWriteAccess' affects buffer, which causes infinite I/O from ntfs when the buffer is from mdl of write IRP.
+		// Locking with 'IoWriteAccess' affects buffer, which causes infinite I/O from ntfs when the buffer is from mdl of write IRP.
 		// we need write access for receiver, since buffer will be filled.
 
 		MmProbeAndLockPages((*WskBuffer)->Mdl, KernelMode, bWriteAccess ? IoWriteAccess : IoReadAccess);
@@ -704,7 +704,6 @@ __in  BOOLEAN	bRawIrp)
 	if (bRawIrp) {
 		*pIrp = ExAllocatePoolWithTag(NonPagedPool, IoSizeOfIrp(1), 'BFSB');
 		if (!*pIrp) {
-		// DW-2139
 		kfree2(param);
 			return STATUS_INSUFFICIENT_RESOURCES;
 		}
@@ -715,17 +714,15 @@ __in  BOOLEAN	bRawIrp)
 	}
 
 	if (!*pIrp) {
-		// DW-2139
 		kfree2(param);
 		return STATUS_INSUFFICIENT_RESOURCES;
 	}
 
 	add_untagged_mem_usage(IoSizeOfIrp(1));
 
-	// DW-1758 Dynamic allocation of 'CompletionEvet', for resource management in completion routine
+	// Dynamic allocation of 'CompletionEvet', for resource management in completion routine
 	*CompletionEvent = ExAllocatePoolWithTag(NonPagedPool, sizeof(KEVENT), 'CFSB');
 	if (!*CompletionEvent) {
-		// DW-2139
 		kfree2(param);
 		return SOCKET_ERROR;
 	}
@@ -735,7 +732,6 @@ __in  BOOLEAN	bRawIrp)
 	param->Event = *CompletionEvent;
 	param->Status = SendStatus;
 	param->WskBuffer = WskBuffer;
-	// BSR-879
 	*CompletionRoutineCalled = ExAllocatePoolWithTag(NonPagedPool, sizeof(atomic_t), 'CFSB');
 	if (!*CompletionRoutineCalled) {
 		kfree2(param);
@@ -785,7 +781,7 @@ Send(
 		return SOCKET_ERROR;
 	}
 
-	// DW-1758 Dynamic allocation of 'WskBuffer', for resource management in completion routine
+	// Dynamic allocation of 'WskBuffer', for resource management in completion routine
 	//Status = InitWskBuffer(Buffer, BufferSize, &WskBuffer, FALSE);
 	Status = InitWskSendBuffer(&DataBuffer, Buffer, BufferSize, &WskBuffer, FALSE); 
 	if (!NT_SUCCESS(Status)) {
@@ -799,7 +795,7 @@ Send(
 	pTime = &nWaitTime;
 
 	if(pSock->sk_state <= WSK_DISCONNECTING) {
-		// DW-1749 Do not call WskSend if socket is being disconnected or closed. The operation context will not be used any more.
+		// Do not call WskSend if socket is being disconnected or closed. The operation context will not be used any more.
 		// Otherwise, a hang occurs.
 		bsr_err(46, BSR_LC_SOCKET, NO_OBJECT, "Failed to send due to socket is not connected. current state %d(0x%p)", pSock->sk_state, WskSocket);
 		BytesSent = -ECONNRESET;
@@ -812,8 +808,8 @@ Send(
 								&CompletionEvent,
 								DataBuffer,
 								WskBuffer,
-								&BytesSent, // DW-1758 Get BytesSent (Irp->IoStatus.Information)
-								&SendStatus, // DW-1758 Get SendStatus (Irp->IoStatus.Status)
+								&BytesSent, // Get BytesSent (Irp->IoStatus.Information)
+								&SendStatus, // Get SendStatus (Irp->IoStatus.Status)
 								&CompletionRoutineCalled,
 								FALSE);
 
@@ -837,26 +833,25 @@ Send(
 		//Status = KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, NULL);
 		Status = KeWaitForSingleObject(CompletionEvent, Executive, KernelMode, FALSE, pTime);
 		if(Status == STATUS_TIMEOUT) {
-			// DW-1749 Modified to remove WSK I/O cancel logic for occasional WSK I/O hang issues
+			// Modified to remove WSK I/O cancel logic for occasional WSK I/O hang issues
 			// The transmission timeout depends on the WSK kernel, Remove the I/O cancel logic at the existing timeout.
 			//IoCancelIrp(Irp);
 			//KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, NULL);
 
-			// DW-1758 release resource from the completion routine if IRP is cancelled 
+			// release resource from the completion routine if IRP is cancelled
 			bsr_info(47, BSR_LC_SOCKET, NO_OBJECT, "Send not completed in time-out(%dms). current state %d(0x%p) size(%lu)",
 								Timeout, pSock->sk_state, WskSocket, BufferSize);
 
-			// DW-1679 if WSK_INVALID_DEVICE, we goto fail.
+			// if WSK_INVALID_DEVICE, we goto fail.
 			if (pSock->sk_state == WSK_INVALID_DEVICE) {
 				bsr_err(53, BSR_LC_SOCKET, NO_OBJECT, "Failed to send local due to socket is not connected. current state WSK_INVALID_DEVICE(0x%p)", WskSocket);
 				BytesSent = -ECONNRESET;
 			}
 			else {
 				IoCancelIrp(Irp);
-				// BSR-983
 				BytesSent = -ECONNRESET;
 			}
-			// BSR-879 to prevent memory leaks and deduplication, the flag(CompletionRoutineCalled) is used to release the completion function and its last called logic
+			// to prevent memory leaks and deduplication, the flag(CompletionRoutineCalled) is used to release the completion function and its last called logic
 			if (atomic_dec_and_test(CompletionRoutineCalled)) {
 				ExFreePool(CompletionEvent);
 				ExFreePool(CompletionRoutineCalled);
@@ -877,7 +872,6 @@ Send(
 		switch (SendStatus) {
 		case STATUS_IO_TIMEOUT:
 			bsr_err(48, BSR_LC_SOCKET, NO_OBJECT, "Failed to send due to time-out. wsk(0x%p) size(%lu)", WskSocket, BufferSize);
-			// BSR-983
 			BytesSent = -ECONNRESET;
 			break;
 		case STATUS_INVALID_DEVICE_STATE:
@@ -901,10 +895,10 @@ Send(
 	sub_untagged_mem_usage(IoSizeOfIrp(1));
 	sub_untagged_mdl_mem_usage(Buffer, BufferSize);
 
-	// BSR-764 delay socket send
+	// delay socket send
 	if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE4) 
 		force_delay(g_simul_perf.delay_time);
-	if ((atomic_read(&g_bsrmon_run) & (1 << BSRMON_NETWORK_SPEED)) && (BytesSent > 0) && transport)
+	if ((atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_NETWORK_SPEED)) && (BytesSent > 0) && transport)
 		atomic_add64(BytesSent, &transport->sum_sent);
 
 	return BytesSent;
@@ -960,7 +954,7 @@ __in ULONG			Timeout // ms
 		return SOCKET_ERROR;
 	}
 
-	// DW-1758 Dynamic allocation of 'WskBuffer', for resource management in completion routine
+	// Dynamic allocation of 'WskBuffer', for resource management in completion routine
 	//Status = InitWskBuffer(Buffer, BufferSize, &WskBuffer, FALSE);
 	Status = InitWskSendBuffer(&DataBuffer, Buffer, BufferSize, &WskBuffer, FALSE);
 	if (!NT_SUCCESS(Status)) {
@@ -968,8 +962,8 @@ __in ULONG			Timeout // ms
 		goto $SendLoacl_fail;
 	}
 
-	// DW-1015 fix crash. WskSocket->Dispatch)->WskSend is NULL while machine is shutdowning
-	// DW-1029 to prevent possible contingency, check if dispatch table is valid.
+	// fix crash. WskSocket->Dispatch)->WskSend is NULL while machine is shutdowning
+	// to prevent possible contingency, check if dispatch table is valid.
 	if (gbShutdown || !WskSocket->Dispatch) {
 		BytesSent = SOCKET_ERROR;
 		sub_untagged_mdl_mem_usage(Buffer, BufferSize);
@@ -982,7 +976,6 @@ __in ULONG			Timeout // ms
 	pTime = &nWaitTime;
 
 	if (pSock->sk_state <= WSK_DISCONNECTING) {
-		// DW-1749 
 		bsr_err(52, BSR_LC_SOCKET, NO_OBJECT, "Failed to send local due to socket is not connected. current state %d(0x%p)", pSock->sk_state, WskSocket);
 		BytesSent = -ECONNRESET;
 		sub_untagged_mdl_mem_usage(Buffer, BufferSize);
@@ -995,8 +988,8 @@ __in ULONG			Timeout // ms
 								&CompletionEvent,
 								DataBuffer,
 								WskBuffer,
-								&BytesSent, // DW-1758 Get BytesSent (Irp->IoStatus.Information)
-								&SendStatus, // DW-1758 Get SendStatus (Irp->IoStatus.Status)
+								&BytesSent, // Get BytesSent (Irp->IoStatus.Information)
+								&SendStatus, // Get SendStatus (Irp->IoStatus.Status)
 								&CompletionRoutineCalled,
 								FALSE);
 	if (!NT_SUCCESS(Status)) {
@@ -1018,18 +1011,17 @@ __in ULONG			Timeout // ms
 			// FIXME: cancel & completion's race condition may be occurred.
 			// Status or Irp->IoStatus.Status  
 
-			// DW-1758 release resource from the completion routine if IRP is cancelled 
+			// release resource from the completion routine if IRP is cancelled
 			bsr_err(54, BSR_LC_SOCKET, NO_OBJECT, "Failed to send local due to time-out(%dms), current state %d(0x%p)", Timeout, pSock->sk_state, WskSocket);
-			// DW-1679 if WSK_INVALID_DEVICE, we goto fail.
+			// if WSK_INVALID_DEVICE, we goto fail.
 			if (pSock->sk_state == WSK_INVALID_DEVICE) {
 				bsr_err(53, BSR_LC_SOCKET, NO_OBJECT, "Failed to send local due to socket is not connected. current state WSK_INVALID_DEVICE(0x%p)", WskSocket);
 				BytesSent = -ECONNRESET;
 			} else {
 				IoCancelIrp(Irp);
-				// BSR-983
 				BytesSent = -ECONNRESET;
 			}
-			// BSR-879 to prevent memory leaks and deduplication, the flag(CompletionRoutineCalled) is used to release the completion function and its last called logic
+			// to prevent memory leaks and deduplication, the flag(CompletionRoutineCalled) is used to release the completion function and its last called logic
 			if (atomic_dec_and_test(CompletionRoutineCalled)) {
 				ExFreePool(CompletionEvent);
 				ExFreePool(CompletionRoutineCalled);
@@ -1045,7 +1037,6 @@ __in ULONG			Timeout // ms
 		switch (SendStatus) {
 		case STATUS_IO_TIMEOUT:
 			bsr_err(55, BSR_LC_SOCKET, NO_OBJECT, "Failed to send local due to time-out. wsk(0x%p)", WskSocket);
-			// BSR-983
 			BytesSent = -ECONNRESET;
 			break;
 		case STATUS_INVALID_DEVICE_STATE:
@@ -1159,14 +1150,14 @@ SendAsync(
 			//struct      task_struct *thread = current;
 			int 		retry_count = 0;
 $SendAsync_retry:			
-			// DW-1173 do not wait for send_buf_kill_event, we need to send all items queued before cleaning up.
+			// do not wait for send_buf_kill_event, we need to send all items queued before cleaning up.
 			Status = KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, pTime);
 			switch (Status) {
 			case STATUS_TIMEOUT:
-				// DW-1095 adjust retry_count logic 
+				// adjust retry_count logic
 				//if (!(++retry_count % 5)) {
 				if (!(++retry_count % 2)) {
-					// DW-1524 fix infinite send retry on low-bandwith
+					// fix infinite send retry on low-bandwith
 					IoCancelIrp(Irp);
 					KeWaitForSingleObject(&CompletionEvent, Executive, KernelMode, FALSE, NULL);
 					bsr_info(59, BSR_LC_SOCKET, NO_OBJECT, "Send async cancelled due to time-out(%d ms) occurrence", Timeout);// for trace
@@ -1418,10 +1409,10 @@ LONG NTAPI Receive(
 	sub_untagged_mem_usage(IoSizeOfIrp(1));
 	sub_untagged_mdl_mem_usage(Buffer, BufferSize);
 
-	// BSR-764 delay socket receive
+	// delay socket receive
 	if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE5) 
 		force_delay(g_simul_perf.delay_time);
-	if ((atomic_read(&g_bsrmon_run) & (1 << BSRMON_NETWORK_SPEED)) && (BytesReceived > 0) && transport)
+	if ((atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_NETWORK_SPEED)) && (BytesReceived > 0) && transport)
 		atomic_add64(BytesReceived, &transport->sum_recv);
 
 	return BytesReceived;

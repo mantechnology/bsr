@@ -133,7 +133,6 @@ static struct genl_sock *genl_connect(__u32 nl_groups)
 
 	pid = getpid();
 #ifdef _WIN
-	// BSR-1109
 	pid = cygwin_internal(CW_CYGWIN_PID_TO_WINPID, pid);
 #endif
 	dbg(3, "bound socket to nl_pid:%u, my pid:%u, len:%u, sizeof:%u\n",
@@ -219,7 +218,6 @@ int genl_recv_timeout(struct genl_sock *s, struct iovec *iov, int timeout_ms)
 
 	flags = MSG_PEEK;
 retry:
-	// DW-2071 
 	memset(iov->iov_base, 0, iov->iov_len);
 
 	pfd.fd = s->s_fd;
@@ -250,7 +248,7 @@ retry:
 		}
 	}
 
-	// DW-2071 error if header is not read after 3 retries
+	// error if header is not read after 3 retries
 	if (n < sizeof(struct nlmsghdr) && flags == MSG_PEEK) {
 		if (nre >= 3) {
 			dbg(3, "failed to read nlmsghdr(%u)\n", n);
@@ -268,10 +266,10 @@ retry:
 			dbg(3, "failed because the response(%u) length is greater than the requested(%u) length\n", (unsigned)iov->iov_len, (unsigned)n);
 			return -E_RCV_ENOBUFS;
 		}
-		// DW-2071 read one at a time.
+		// read one at a time.
 		size_t len = nlh->nlmsg_len;
 
-		// DW-2144 if nlmsg_len is 0, set to -E_RCV_FAILED.
+		// if nlmsg_len is 0, set to -E_RCV_FAILED.
 		if (len == 0) {
 			return -E_RCV_FAILED;
 		}
@@ -283,19 +281,18 @@ retry:
 		}
 		iov->iov_len = len;
 
-		// DW-2071
 		flags = 0;
 		goto retry;
 	} else if (flags != 0) {
 		/* Buffer is big enough, do the actual reading */
 		size_t len = nlh->nlmsg_len;
 
-		// DW-2144 if nlmsg_len is 0, set to -E_RCV_FAILED.
+		// if nlmsg_len is 0, set to -E_RCV_FAILED.
 		if (len == 0) {
 			return -E_RCV_FAILED;
 		}
 
-		// DW-2071 read one at a time.
+		// read one at a time.
 		if (iov->iov_len < nlh->nlmsg_len) {
 			iov->iov_base = realloc(iov->iov_base, len);
 			if (!iov->iov_base)
@@ -307,7 +304,7 @@ retry:
 		goto retry;
 	}
 
-	//DW-2071 if less data is received than the requested data, it is treated as an error.
+	//if less data is received than the requested data, it is treated as an error.
 	if (nlh->nlmsg_len > n) {
 		dbg(3, "failed because received a res(%u) smaller than req(%u)\n", n, nlh->nlmsg_len);
 		return -E_RCV_FAILED;

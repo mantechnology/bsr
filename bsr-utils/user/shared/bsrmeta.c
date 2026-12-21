@@ -95,7 +95,7 @@ int	dry_run = 0;
 int     option_peer_max_bio_size = 0;
 int     option_node_id = -1;
 unsigned option_al_stripes = 1;
-// BSR-1222 when creating the meta, change the default to 320k to allow the maximum allocation of al-extents.
+// when creating the meta, change the default to 320k to allow the maximum allocation of al-extents.
 unsigned option_al_stripe_size_4k = 80;
 unsigned option_al_stripes_used = 0;
 char *progname = NULL;
@@ -220,7 +220,6 @@ static int confirmed(const char *text)
 #define MD_AL_OFFSET_07        8
 #define MD_AL_MAX_SECT_07     64
 #define MD_BM_OFFSET_07        (MD_AL_OFFSET_07 + MD_AL_MAX_SECT_07)
-// DW-1335
 #define MD_RESERVED_SECT_07    ( (uint64_t)(256ULL << 11) )
 
 #define MD_BM_MAX_BYTE_07      ( (uint64_t)(MD_RESERVED_SECT_07 - MD_BM_OFFSET_07)*512 )
@@ -1057,7 +1056,7 @@ struct meta_cmd {
 	int show_in_usage:1;
 	int node_id_required:1;
 	int modifies_md:1;
-	unsigned int is_status_cmd:1; // BSR-1031
+	unsigned int is_status_cmd:1;
 };
 /* Global command pointer, to be able to change behavior in helper functions
  * based on which top-level command is being processed. */
@@ -1812,7 +1811,7 @@ static void zeroout_bitmap(struct format *cfg)
 	if (!err)
 		return;
 
-	// BSR-715 change the error message
+	// change the error message
 	CLI_ERRO_LOG_STDERR(false, "ioctl(%s, BLKZEROOUT, [%llu, %llu]) not support\n", cfg->md_device_name,
 		(unsigned long long)range[0], (unsigned long long)range[1]);
 #endif
@@ -2752,7 +2751,7 @@ static int _create_vhd_script(char * vhd_path, uint64_t size_mb, char * mount_po
 		"create vdisk file=\"%s\" maximum=%" PRIu64 "\n"
 		"attach vdisk\n"
 		"create partition primary\n"
-		"assign %s=\"%s\"",			// DW-1423 need quotation to get path with blank.
+		"assign %s=\"%s\"",			// need quotation to get path with blank.
 		vhd_path, size_mb, assign_type, mount_point);
 
 	fputs(buf, fp);
@@ -2869,7 +2868,7 @@ static char * _get_win32_device_ns(const char * device_name)
 					//CLI_ERRO_LOG_STDERR(false, "GetVolumeNameForVolumeMountPoint() failed err(%d)", err);
 					return NULL;
 			}
-			// DW-1423 retrieve path.
+			// retrieve path.
 			wdn = (char*)malloc(strlen(temp) + 5);
 			if (!wdn) {
 				CLI_ERRO_LOG_STDERR(false, "malloc failed while getting directory path for mounting point");
@@ -4633,7 +4632,7 @@ void check_internal_md_flavours(struct format * cfg) {
 	} else {
 		char msg[160];
 
-		// BSR-1181 remove ability to convert drbd8 meta-data to bsr
+		// remove ability to convert drbd8 meta-data to bsr
 		snprintf(msg, 160, "Do you want me to replace the %s meta-data\n"
 				"with newly initialized %s meta-data?",
 				f_ops[have].name, cfg->ops->name);
@@ -4696,7 +4695,7 @@ void check_external_md_flavours(struct format * cfg) {
 	if (have == BSR_UNKNOWN)
 		return;
 
-	// BSR-1181 remove ability to convert drbd8 meta-data to bsr
+	// remove ability to convert drbd8 meta-data to bsr
 	snprintf(msg, 160, "Do you want me to replace the %s meta-data\n"
 			"with newly initialized %s meta-data?",
 			f_ops[have].name, cfg->ops->name);
@@ -4834,7 +4833,7 @@ int meta_create_md(struct format *cfg, char **argv __attribute((unused)), int ar
 	}
 #ifdef _WIN_VHD_META_SUPPORT
 	char * meta_volume = _get_win32_device_ns(cfg->md_device_name);
-	// DW-1423 directory has been created while opening, it must exist. need to see if this's still directory.
+	// directory has been created while opening, it must exist. need to see if this's still directory.
 	int access_ret = access(meta_volume, R_OK);
 	DIR *meta_dir = opendir(meta_volume);
 
@@ -5183,7 +5182,6 @@ int is_attached(int minor)
 	if (pid == 0) {
 		FILE *f = freopen("/dev/null", "w", stderr);
 		if (!f)
-			// DW-1777 revert source and change error message
 			CLI_ERRO_LOG_STDERR(false, "open null service failed");
 
 		close(pipes[0]);
@@ -5297,12 +5295,9 @@ struct format *new_cfg()
 
 extern char *lprogram;
 extern char *lcmd;
-// BSR-614
 extern int llevel;
-// BSR-1031
 extern int lstatus;
 extern char execution_log[512];
-// BSR-1112
 extern char lpath[256];
 int main(int argc, char **argv)
 {
@@ -5318,13 +5313,12 @@ int main(int argc, char **argv)
 		lprogram = progname = argv[0];
 	}
 
-	// BSR-1112
 	bsr_log_path();
-	// BSR-1031 set execution_log, output on error
+	// set execution_log, output on error
 	set_exec_log(argc, argv);
 
 #ifdef _WIN
-	// BSR-1182 returns an error if it has not been rebooted after installation.
+	// returns an error if it has not been rebooted after installation.
 	if (!is_reboot_after_installation()) {
 		CLI_ERRO_LOG_PEEROR(false, "The reboot did not proceed after the new installation. Please proceed with the reboot first.");
 		exit(-112);
@@ -5441,7 +5435,6 @@ int main(int argc, char **argv)
 
 
 	lcmd = (char *)command->name;
-	// BSR-1031
 	lstatus = command->is_status_cmd;
 	// execution_log output
 	bsr_exec_log();

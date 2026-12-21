@@ -1,16 +1,17 @@
 #!/bin/bash
+set -e
 arch=$1
 
-script=$(readlink -f $0)
-scriptpath=`dirname $script`
+script=$(readlink -f "$0")
+scriptpath=`dirname "$script"`
 
-cd $scriptpath
+cd "$scriptpath"
 cd ../../../bsr-utils
 
 tr -d '\015' < autogen.sh > autogen_windows.sh
 chmod +x autogen_windows.sh
 ./autogen_windows.sh
-ac_cv_path_DPKG_BUILDPACKAGE=false ./configure --without-bsrcon --without-udev --with-distro=generic --with-initscripttype=none --with-systemdunitdir=no
+ac_cv_path_DPKG_BUILDPACKAGE=false ./configure --without-udev --with-distro=generic --with-initscripttype=none --with-systemdunitdir=no
 cd user/v9
 pwd
 make clean
@@ -23,6 +24,4 @@ else
 fi
 
 mkdir -p ../../../build/windows/$arch/bin/
-cp -uv *.exe ../../../build/windows/$arch/bin/
-
-exit $?
+cp -v bsradm.exe bsrsetup.exe bsrmeta.exe ../../../build/windows/$arch/bin/

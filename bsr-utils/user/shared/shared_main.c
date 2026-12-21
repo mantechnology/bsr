@@ -63,10 +63,9 @@ struct d_globals global_options = {
 
 	.cmd_timeout_short = CMD_TIMEOUT_SHORT_DEF,
 	.cmd_timeout_medium = CMD_TIMEOUT_MEDIUM_DEF,
-	.cmd_timeout_long = CMD_TIMEOUT_LONG_DEF, // DW-817 wrong initialization.
+	.cmd_timeout_long = CMD_TIMEOUT_LONG_DEF, // wrong initialization.
 	.dialog_refresh = 1,
 	.usage_count = UC_ASK,
-	// BSR-1387
 	.disable_ip_verification = 0,
 	.hostname = NULL,
 };
@@ -260,7 +259,7 @@ pid_t my_fork(void)
 	return pid;
 }
 
-void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd, int *ex, const char* sh_varname, int adjust_with_progress, int dry_run, int verbose)
+static void m__system_with_timeout(char **argv, int flags, const char *res_name, pid_t *kid, int *fd, int *ex, const char* sh_varname, int adjust_with_progress, int dry_run, int verbose, const unsigned int *timeout_override)
 {
 	pid_t pid;
 	int status, rv = -1;
@@ -336,16 +335,15 @@ void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd
 		if (flags & SUPRESS_STDERR) {
 			FILE *f = freopen("/dev/null", "w", stderr);
 			if (!f)
-				// DW-1777 revert source and change error message
 				CLI_ERRO_LOG_STDERR(false,  "reopen null service failed");
 		}
 		if (argv[0]) {
 #ifdef _WIN
-			// DW-1203 execvp() run with the full path.
+			// execvp() run with the full path.
 			char path[256];
 			char *temp = strdup(argv[0]);
 			char *ptr, *name;
-			// DW-1425 it's supposed to run any application that belongs to the paths have been set in 'path' env var as long as this is able to parse env vars. 
+			// it's supposed to run any application that belongs to the paths have been set in 'path' env var as long as this is able to parse env vars.
 			// since cygwin is NOT, preferentially search full path that is gotton from env var of bsr and drx. 
 #define BSRADM_MAX_ENV_LEN		64	
 			char envs[][BSRADM_MAX_ENV_LEN] = { "BSR_PATH", "DRX_PATH", "" };
@@ -387,7 +385,7 @@ void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd
 		switch (flags & SLEEPS_MASK) {
 		case SLEEPS_SHORT:
 			timeout = global_options.cmd_timeout_short;
-			timeout = timeout * 2; // DW-1280 adjust alarm timeout.
+			timeout = timeout * 2; // adjust alarm timeout.
 			break;
 		case SLEEPS_LONG:
 			timeout = global_options.cmd_timeout_medium;
@@ -400,6 +398,9 @@ void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd
 				__LINE__);
 			exit(E_THINKO);
 		}
+		/* NULL preserves the command default; an explicit zero disables it. */
+		if (timeout_override)
+			timeout = *timeout_override;
 		alarm(timeout);
 	}
 
@@ -433,6 +434,10 @@ void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd
 				rv = WEXITSTATUS(status);
 				break;
 			}
+            if (WIFSIGNALED(status) && !strcmp(argv[1], "check-fs")) {
+                rv = 128 + WTERMSIG(status);
+                break;
+            }
 		}
 	}
 
@@ -442,26 +447,36 @@ void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd
 	if (flags & SLEEPS_FINITE) {
 		if (rv >= 10
 			&& !(flags & (DONT_REPORT_FAILED | SUPRESS_STDERR))) {
+			const char *separator = "";
 			int chkdsk_timeout = 0;
+            int check_canceled = !strcmp(argv[1], "check-fs") && rv >= 128 && rv <= 255;
 
-			// BSR-823 added log output when filesystem check timeout occurs
-#ifdef _WIN
+			// added log output when filesystem check timeout occurs
 			if ((alarm_raised || rv == 20) && !strcmp(argv[1], "check-fs")) {
-#else //_LIN
-			if (alarm_raised && !strcmp(argv[1], "check-fs")) {
-#endif
 				CLI_ERRO_LOG_STDERR(false, "Filesystem check takes a long time. Check it manually (see bsr log).");
 				CLI_ERRO_LOG_STDERR(false, "If there is no problem, you can ignore it with --skip-check-fs.");
 				chkdsk_timeout = 1;
 			}
 			CLI_ERRO_LOG_STDERR_NO_LINE_BREAK(false, "Command '");
 			for (cmdline = argv; *cmdline; cmdline++) {
-				CLI_ERRO_LOG_STDERR_NO_LINE_BREAK(true, "%s", *cmdline);
-				if (cmdline[1])
-					CLI_ERRO_LOG_STDERR_NO_LINE_BREAK(true, " ");
+				/* Keep userdata in argv for execution, but omit it from errors. */
+				if (!strncmp(*cmdline, "--userdata=", sizeof("--userdata=") - 1))
+					continue;
+				if (!strcmp(*cmdline, "--userdata")) {
+					if (cmdline[1])
+						cmdline++;
+					continue;
+				}
+				CLI_ERRO_LOG_STDERR_NO_LINE_BREAK(true, "%s%s", separator, *cmdline);
+				separator = " ";
 			}
-			if (alarm_raised || chkdsk_timeout) {
-				CLI_ERRO_LOG_STDERR(true, "' did not terminate within %u seconds", timeout);
+			if (alarm_raised || chkdsk_timeout || check_canceled) {
+                if (check_canceled)
+                    CLI_ERRO_LOG_STDERR(true, "' interrupted by signal %d; promotion stopped.", rv - 128);
+                else if (!alarm_raised && chkdsk_timeout)
+                    CLI_ERRO_LOG_STDERR(true, "' failed: filesystem check timed out (see bsrsetup diagnostic).");
+                else
+                    CLI_ERRO_LOG_STDERR(true, "' did not terminate within %u seconds", timeout);
 				exit(E_EXEC_ERROR);
 			}
 			else {
@@ -474,4 +489,19 @@ void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd
 
 	if (ex)
 		*ex = rv;
+}
+
+void m__system(char **argv, int flags, const char *res_name, pid_t *kid, int *fd, int *ex, const char* sh_varname, int adjust_with_progress, int dry_run, int verbose)
+{
+    m__system_with_timeout(argv, flags, res_name, kid, fd, ex, sh_varname,
+                          adjust_with_progress, dry_run, verbose, NULL);
+}
+
+int m_system_ex_timeout(char **argv, int flags, const char *res_name, const char *sh_varname,
+                        int adjust_with_progress, int dry_run, int verbose, unsigned int timeout)
+{
+    int ex = -1;
+    m__system_with_timeout(argv, flags, res_name, NULL, NULL, &ex, sh_varname,
+                          adjust_with_progress, dry_run, verbose, &timeout);
+    return ex;
 }

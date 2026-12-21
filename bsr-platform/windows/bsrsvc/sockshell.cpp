@@ -190,7 +190,6 @@ int SockListener(unsigned short *servPort)
 			WriteLog(tmp);
 			return -1;
 		}
-		// BSR-1139
 		CloseHandle(h);
 	}
 	/* NOT REACHED */
@@ -277,7 +276,7 @@ int HandleTCPClient(SOCKET clntSocket)
 	memset(tmp, 0, 256);
 	memset(rxcmdbuf, 0, RCVBUFSIZE);
 
-	// DW-2170 sends "BSR_DAEMON" on first connection.
+	// sends "BSR_DAEMON" on first connection.
 	// "BSR_DAEMON" is the BSR_DAEMON_SOCKET_STRING defined by the driver.
 	if ((ret = send(clntSocket, "BSR_DAEMON", 10, 0)) != 10) {
 		wsprintf(tmp, L"HandleTCPClient: send socket string (0x%x) failed", WSAGetLastError());
@@ -296,7 +295,7 @@ int HandleTCPClient(SOCKET clntSocket)
 
 	}
 
-	// DW-2170 the first data received is "BSR_DAEMON".
+	// the first data received is "BSR_DAEMON".
 	if (0 != memcmp(rxcmdbuf, "BSR_DAEMON", 10)) {
 		wsprintf(tmp, L"HandleTCPClient: this is not a daemon connection.\n");
 		WriteLog(tmp);

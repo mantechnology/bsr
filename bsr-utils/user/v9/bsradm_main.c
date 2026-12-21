@@ -48,6 +48,7 @@
 #include <signal.h>
 #include <time.h>
 #include "bsr.h"
+#include "bsr_handler.h"
 #include "linux/bsr_limits.h"
 #include "bsrtool_common.h"
 #include "bsradm.h"
@@ -66,6 +67,10 @@ typedef _off64_t off64_t;
 
 char *progname;
 
+/* this mode only reads the effective handlers configuration. */
+static bool check_handler;
+static int handler_query_result = BSR_HANDLER_REGISTERED;
+
 struct deferred_cmd {
 	struct cfg_ctx ctx;
 	STAILQ_ENTRY(deferred_cmd) link;
@@ -75,7 +80,7 @@ struct option general_admopt[] = {
 	{"stacked", no_argument, 0, 'S'},
 	{"dry-run", no_argument, 0, 'd' },
 	{"log-level-trace", no_argument, 0, 'T' },
-	{"ignore-hostname", no_argument, 0, 'i'}, // DW-1719
+	{"ignore-hostname", no_argument, 0, 'i'},
 	{"verbose", no_argument, 0, 'v'},
 	{"config-file", required_argument, 0, 'c'},
 	{"config-to-test", required_argument, 0, 't'},
@@ -88,6 +93,7 @@ struct option general_admopt[] = {
 	{"version", no_argument, 0, 'V'},
 	{"setup-option", required_argument, 0, 'W'},
 	{"help", no_argument, 0, 'h'},
+	{"check-handler", required_argument, 0, 258},
 	{0, 0, 0, 0}
 };
 struct option *admopt = general_admopt;
@@ -111,7 +117,7 @@ static int adm_proxy_up(const struct cfg_ctx *);
 static int adm_proxy_down(const struct cfg_ctx *);
 static int sh_nop(const struct cfg_ctx *);
 static int sh_resources_list(const struct cfg_ctx *);
-// DW-1249 auto-start by svc
+// auto-start by svc
 static int sh_resource_option(const struct cfg_ctx *);
 static int sh_node_option(const struct cfg_ctx *);
 static int sh_resources(const struct cfg_ctx *);
@@ -125,12 +131,9 @@ static int sh_lres(const struct cfg_ctx *);
 static int sh_ll_dev(const struct cfg_ctx *);
 static int sh_md_dev(const struct cfg_ctx *);
 static int sh_md_idx(const struct cfg_ctx *);
-// BSR-675
 static int sh_peer_node_id(const struct cfg_ctx *);
 static int sh_dev_vnr(const struct cfg_ctx *);
-// BSR-688
 static int sh_peer_node_name(const struct cfg_ctx *);
-// BSR-808
 static int sh_peer_nodes(const struct cfg_ctx *);
 static int adm_bsrmeta(const struct cfg_ctx *);
 static int adm_khelper(const struct cfg_ctx *);
@@ -143,9 +146,7 @@ static int adm_invalidate(const struct cfg_ctx *);
 static int __adm_bsrsetup_silent(const struct cfg_ctx *ctx);
 static int adm_forget_peer(const struct cfg_ctx *);
 static int adm_peer_device(const struct cfg_ctx *);
-// BSR-823
 static int adm_primary(const struct cfg_ctx *);
-// BSR-1552
 #ifdef _LIN
 static int adm_minor_mount_path(const struct cfg_ctx *);
 #endif 
@@ -176,7 +177,7 @@ int config_from_stdin = 0;
 int config_valid = 1;
 int no_tty;
 int dry_run = 0;
-int ignore_hostname = 0; // DW-1719 Added option to ignore hostname check
+int ignore_hostname = 0; // Added option to ignore hostname check
 int verbose = 0;
 int adjust_with_progress = 0;
 bool help;
@@ -200,6 +201,18 @@ char *connect_to_host = NULL;
 bool force_primary = false;
 STAILQ_HEAD(deferred_cmds, deferred_cmd) deferred_cmds[__CFG_LAST];
 
+struct d_name *find_backend_option(const char *opt_name)
+{
+	struct d_name *b_opt;
+	const int str_len = strlen(opt_name);
+
+	STAILQ_FOREACH(b_opt, &backend_options, link) {
+		if (!strncmp(b_opt->name, opt_name, str_len))
+			return b_opt;
+	}
+	return NULL;
+}
+
 int adm_adjust_wp(const struct cfg_ctx *ctx)
 {
 	if (!verbose && !dry_run)
@@ -217,7 +230,6 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.backend_res_name = 1,		\
 	.iterate_volumes = 1,		\
 	.verify_ips = 0,		\
-	.uc_dialog = 1,			\
 
 #define ACF1_MINOR_ONLY			\
 	.show_in_usage = 1,		\
@@ -225,14 +237,12 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.backend_res_name = 0,		\
 	.iterate_volumes = 1,		\
 	.verify_ips = 0,		\
-	.uc_dialog = 1,			\
 	.disk_required = 1,		\
 
 #define ACF1_RESNAME			\
 	.show_in_usage = 1,		\
 	.res_name_required = 1,		\
 	.backend_res_name = 1,		\
-	.uc_dialog = 1,			\
 
 #define ACF1_CONNECT			\
 	.show_in_usage = 1,		\
@@ -241,14 +251,12 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.iterate_volumes = 0,		\
 	.verify_ips = 1,		\
 	.need_peer = 1,			\
-	.uc_dialog = 1,			\
 
 #define ACF1_DISCONNECT			\
 	.show_in_usage = 1,		\
 	.res_name_required = 1,		\
 	.backend_res_name = 1,		\
 	.need_peer = 1,			\
-	.uc_dialog = 1,			\
 
 #define ACF1_DEFNET			\
 	.show_in_usage = 1,		\
@@ -257,14 +265,12 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.iterate_volumes = 1,		\
 	.verify_ips = 1,		\
 	.need_peer = 1,			\
-	.uc_dialog = 1,			\
 
 #define ACF1_WAIT			\
 	.show_in_usage = 1,		\
 	.res_name_required = 1,		\
 	.vol_id_optional = 1,		\
 	.verify_ips = 1,		\
-	.uc_dialog = 1,			\
 
 #define ACF1_PEER_DEVICE		\
 	.show_in_usage = 1,		\
@@ -273,7 +279,6 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.iterate_volumes = 1,		\
 	.need_peer = 1,			\
 	.verify_ips = 0,		\
-	.uc_dialog = 1,			\
 
 #define ACF3_RES_HANDLER		\
 	.show_in_usage = 3,		\
@@ -290,7 +295,6 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.backend_res_name = 1,		\
 	.iterate_volumes = 1,		\
 	.verify_ips = 0,		\
-	.uc_dialog = 1,			\
 
 #define ACF4_ADVANCED_NEED_VOL		\
 	.show_in_usage = 4,		\
@@ -299,14 +303,12 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 	.iterate_volumes = 1,		\
 	.vol_id_required = 1,		\
 	.verify_ips = 0,		\
-	.uc_dialog = 1,			\
 
 #define ACF1_DUMP			\
 	.show_in_usage = 1,		\
 	.res_name_required = 1,		\
 	.backend_res_name = 1,		\
 	.verify_ips = 1,		\
-	.uc_dialog = 1,			\
 	.test_config = 1,		\
 
 #define ACF2_SHELL			\
@@ -354,19 +356,17 @@ int adm_adjust_wp(const struct cfg_ctx *ctx)
 /*  */ struct adm_cmd net_options_cmd = {"net-options", adm_new_peer, &net_options_ctx, ACF1_CONNECT};
 /*  */ struct adm_cmd disconnect_cmd = {"disconnect", adm_bsrsetup, &disconnect_cmd_ctx, ACF1_DISCONNECT};
 static struct adm_cmd up_cmd = {"up", adm_up, &up_cmd_ctx, ACF1_RESNAME };
-/*  */ struct adm_cmd res_options_cmd = {"resource-options", adm_resource, &resource_options_ctx, ACF1_RESNAME};
+/*  */ struct adm_cmd res_options_cmd = {"resource-options", adm_resource, &resource_options_cmd_ctx, ACF1_RESNAME};
 /*  */ struct adm_cmd node_options_cmd = {"node-options", adm_node, &node_options_cmd_ctx, ACF1_RESNAME};
 static struct adm_cmd down_cmd = {"down", adm_bsrsetup, &down_cmd_ctx, ACF1_RESNAME .takes_long = 1};
-// BSR-823
 static struct adm_cmd primary_cmd = {"primary", adm_primary, &primary_adm_cmd_ctx, ACF1_RESNAME .takes_long = 1};
 static struct adm_cmd secondary_cmd = {"secondary", adm_bsrsetup, &secondary_cmd_ctx, ACF1_RESNAME .takes_long = 1};
 static struct adm_cmd invalidate_cmd = {"invalidate", adm_invalidate, &invalidate_ctx, ACF1_MINOR_ONLY };
 static struct adm_cmd invalidate_remote_cmd = {"invalidate-remote", adm_bsrsetup, &invalidate_peer_ctx, ACF1_PEER_DEVICE .takes_long = 1};
-// DW-774
 static struct adm_cmd outdate_cmd = {"outdate", adm_outdate, ACF1_DEFAULT .backend_res_name = 0};
 /*  */ struct adm_cmd resize_cmd = {"resize", adm_resize, &resize_cmd_ctx, ACF1_DEFAULT .disk_required = 1};
 static struct adm_cmd verify_cmd = {"verify", adm_bsrsetup, &verify_cmd_ctx, ACF1_PEER_DEVICE};
-static struct adm_cmd verify_stop_cmd = {"verify-stop", adm_bsrsetup, ACF1_PEER_DEVICE .takes_long = 1}; // BSR-835 increase verify-stop timeout
+static struct adm_cmd verify_stop_cmd = {"verify-stop", adm_bsrsetup, ACF1_PEER_DEVICE .takes_long = 1}; // increase verify-stop timeout
 static struct adm_cmd pause_sync_cmd = {"pause-sync", adm_bsrsetup, ACF1_PEER_DEVICE};
 static struct adm_cmd resume_sync_cmd = {"resume-sync", adm_bsrsetup, ACF1_PEER_DEVICE};
 static struct adm_cmd adjust_cmd = { "adjust", adm_adjust, &adjust_ctx, ACF1_RESNAME.vol_id_optional = 1, .exclude_parse_show = 1};
@@ -377,9 +377,12 @@ static struct adm_cmd wait_ci_cmd = {"wait-con-int", adm_wait_ci, .show_in_usage
 static struct adm_cmd role_cmd = {"role", adm_bsrsetup, ACF1_RESNAME};
 static struct adm_cmd cstate_cmd = {"cstate", adm_bsrsetup, ACF1_DISCONNECT .is_status_cmd=1};
 static struct adm_cmd dstate_cmd = {"dstate", adm_setup_and_meta, ACF1_MINOR_ONLY .is_status_cmd=1};
-static struct adm_cmd status_cmd = {"status", adm_bsrsetup, .show_in_usage = 1, .uc_dialog = 1, .backend_res_name=1, .is_status_cmd=1};
+static struct adm_cmd status_cmd = {"status", adm_bsrsetup, .show_in_usage = 1, .backend_res_name=1, .is_status_cmd=1};
 static struct adm_cmd peer_device_options_cmd = {"peer-device-options", adm_peer_device,
 						 &peer_device_options_ctx, ACF1_PEER_DEVICE};
+static int adm_find_node(const struct cfg_ctx *ctx);
+static struct adm_cmd find_node_cmd = {"find-node", adm_find_node, .show_in_usage = 1, .res_name_required = 1, .backend_res_name = 1, .exclude_parse_show = 1, .is_status_cmd = 1};
+static struct adm_cmd find_node_xml_cmd = {"find-node-xml", adm_find_node, .show_in_usage = 1, .res_name_required = 1, .backend_res_name = 1, .exclude_parse_show = 1, .is_status_cmd = 1};
 static struct adm_cmd dump_cmd = {"dump", adm_dump, ACF1_DUMP .is_status_cmd=1};
 static struct adm_cmd dump_xml_cmd = {"dump-xml", adm_dump_xml, ACF1_DUMP .is_status_cmd=1};
 
@@ -387,18 +390,17 @@ static struct adm_cmd create_md_cmd = {"create-md", adm_create_md, &create_md_ct
 static struct adm_cmd show_gi_cmd = {"show-gi", adm_setup_and_meta, ACF1_PEER_DEVICE .disk_required = 1, .is_status_cmd=1};
 static struct adm_cmd get_gi_cmd = {"get-gi", adm_setup_and_meta, ACF1_PEER_DEVICE .disk_required = 1, .is_status_cmd=1};
 static struct adm_cmd dump_md_cmd = {"dump-md", adm_bsrmeta, ACF1_MINOR_ONLY };
-// DW-1922 Added '--force' option to wipe-md command
+// Added '--force' option to wipe-md command
 static struct adm_cmd wipe_md_cmd = { "wipe-md", adm_bsrmeta, &wipe_md_ctx, ACF1_MINOR_ONLY };
 static struct adm_cmd apply_al_cmd = {"apply-al", adm_bsrmeta, ACF1_MINOR_ONLY };
 static struct adm_cmd forget_peer_cmd = {"forget-peer", adm_forget_peer, ACF1_DISCONNECT };
 
 static struct adm_cmd hidden_cmd = {"hidden-commands", hidden_cmds,.show_in_usage = 1,};
 
-static struct adm_cmd sh_nop_cmd = {"sh-nop", sh_nop, ACF2_GEN_SHELL .uc_dialog = 1, .test_config = 1};
+static struct adm_cmd sh_nop_cmd = {"sh-nop", sh_nop, ACF2_GEN_SHELL .test_config = 1};
 static struct adm_cmd sh_resources_list_cmd = { "sh-resources-list", sh_resources_list, ACF2_GEN_SHELL .need_peer = 1, .exclude_parse_show = 1, .is_status_cmd=1};
-// DW-1249 auto-start by svc
+// auto-start by svc
 static struct adm_cmd sh_resource_option_cmd = { "sh-resource-option", sh_resource_option, ACF1_RESNAME };
-// BSR-718
 static struct adm_cmd sh_node_option_cmd = { "sh-node-option", sh_node_option, ACF1_RESNAME };
 static struct adm_cmd sh_resources_cmd = {"sh-resources", sh_resources, ACF2_GEN_SHELL .need_peer = 1, .is_status_cmd=1};
 static struct adm_cmd sh_resource_cmd = {"sh-resource", sh_resource, ACF2_SH_RESNAME .is_status_cmd=1};
@@ -411,26 +413,21 @@ static struct adm_cmd sh_md_dev_cmd = {"sh-md-dev", sh_md_dev, ACF2_SHELL .disk_
 static struct adm_cmd sh_md_idx_cmd = {"sh-md-idx", sh_md_idx, ACF2_SHELL .disk_required = 1, .is_status_cmd=1};
 static struct adm_cmd sh_ip_cmd = {"sh-ip", sh_ip, ACF2_SHELL .is_status_cmd=1};
 static struct adm_cmd sh_lr_of_cmd = {"sh-lr-of", sh_lres, ACF2_SHELL .is_status_cmd=1};
-// BSR-675 
 static struct adm_cmd sh_peer_node_id_cmd = {"sh-peer-node-id", sh_peer_node_id, ACF2_GEN_SHELL .need_peer = 1, .res_name_required = 1, .exclude_parse_show = 1,.is_status_cmd=1};
 static struct adm_cmd sh_dev_vnr_cmd = {"sh-dev-vnr", sh_dev_vnr, ACF2_SHELL .exclude_parse_show = 1, .is_status_cmd=1};
-// BSR-688
 static struct adm_cmd sh_peer_node_name_cmd = {"sh-peer-node-name", sh_peer_node_name, ACF2_GEN_SHELL .need_peer = 1, .res_name_required = 1, .exclude_parse_show = 1, .is_status_cmd=1};
-// BSR-808
 static struct adm_cmd sh_peer_nodes_cmd = {"sh-peer-nodes", sh_peer_nodes, ACF2_GEN_SHELL .need_peer = 1, .res_name_required = 1, .exclude_parse_show = 1, .is_status_cmd=1};
 
 static struct adm_cmd proxy_up_cmd = {"proxy-up", adm_proxy_up, ACF2_PROXY};
 static struct adm_cmd proxy_down_cmd = {"proxy-down", adm_proxy_down, ACF2_PROXY};
 
-/*  */ struct adm_cmd new_resource_cmd = {"new-resource", adm_resource, &resource_options_ctx, ACF2_SH_RESNAME};
+/*  */ struct adm_cmd new_resource_cmd = {"new-resource", adm_resource, &resource_options_cmd_ctx, ACF2_SH_RESNAME};
 /*  */ struct adm_cmd new_minor_cmd = {"new-minor", adm_new_minor, &device_options_ctx, ACF4_ADVANCED};
 /*  */ struct adm_cmd del_minor_cmd = { "del-minor", adm_bsrsetup, ACF1_MINOR_ONLY.show_in_usage = 4, .disk_required = 0, };
-// BSR-1552
 #ifdef _LIN
 /*  */ struct adm_cmd minor_mount_path_cmd = {"minor-mount-path", adm_minor_mount_path, ACF1_MINOR_ONLY.show_in_usage = 4, .disk_required = 0, };
 #endif 
 
-// BSR-1392
 /*  */ struct adm_cmd apply_persist_role_cmd = { "apply-persist-role", adm_bsrsetup, ACF1_RESNAME.takes_long = 1 };
 
 static struct adm_cmd khelper01_cmd = {"before-resync-target", adm_khelper, ACF3_RES_HANDLER};
@@ -446,7 +443,6 @@ static struct adm_cmd khelper10_cmd = {"split-brain", adm_khelper, ACF3_RES_HAND
 static struct adm_cmd khelper11_cmd = {"out-of-sync", adm_khelper, ACF3_RES_HANDLER};
 static struct adm_cmd khelper12_cmd = {"unfence-peer", adm_khelper, ACF3_RES_HANDLER};
 static struct adm_cmd khelper13_cmd = { "quorum-lost", adm_khelper, ACF3_RES_HANDLER };
-// BSR-1438 
 static struct adm_cmd khelper14_cmd = {"before-demote", adm_khelper, ACF3_RES_HANDLER};
 static struct adm_cmd khelper15_cmd = {"before-promote", adm_khelper, ACF3_RES_HANDLER };
 static struct adm_cmd khelper16_cmd = {"after-demote", adm_khelper, ACF3_RES_HANDLER};
@@ -506,6 +502,8 @@ struct adm_cmd *cmds[] = {
 	&cstate_cmd,
 	&dstate_cmd,
 	&status_cmd,
+	&find_node_cmd,
+	&find_node_xml_cmd,
 	&dump_cmd,
 	&dump_xml_cmd,
 
@@ -522,7 +520,7 @@ struct adm_cmd *cmds[] = {
 	&sh_nop_cmd,
 
     &sh_resources_list_cmd,
-	// DW-1249 auto-start by svc
+	// auto-start by svc
 	&sh_resource_option_cmd,
 	&sh_node_option_cmd,
 	&sh_resources_cmd,
@@ -536,12 +534,9 @@ struct adm_cmd *cmds[] = {
 	&sh_md_idx_cmd,
 	&sh_ip_cmd,
 	&sh_lr_of_cmd,
-	// BSR-675
 	&sh_peer_node_id_cmd,
 	&sh_dev_vnr_cmd,
-	// BSR-688
 	&sh_peer_node_name_cmd,
-	// BSR-808
 	&sh_peer_nodes_cmd,
 
 	&proxy_up_cmd,
@@ -551,9 +546,7 @@ struct adm_cmd *cmds[] = {
 	&new_minor_cmd,
 	&del_minor_cmd,
 
-	// BSR-1392
 	&apply_persist_role_cmd,
-	// BSR-1552
 #ifdef _LIN
 	&minor_mount_path_cmd,
 #endif
@@ -590,7 +583,7 @@ struct adm_cmd *cmds[] = {
 /*  */ struct adm_cmd res_options_defaults_cmd = {
 	"resource-options",
 	adm_resource,
-	&resource_options_ctx,
+	&resource_options_cmd_ctx,
 	ACF1_RESNAME
 };
 /*  */ struct adm_cmd node_options_defaults_cmd = {
@@ -623,7 +616,7 @@ struct adm_cmd *cmds[] = {
 
 static const struct adm_cmd invalidate_setup_cmd = {
 	"invalidate",
-	// BSR-1025 changed for error output in case of error occurs
+	// changed for error output in case of error occurs
 	// __adm_bsrsetup_silent,
 	adm_bsrsetup,
 	&invalidate_ctx,
@@ -780,7 +773,7 @@ int call_cmd(const struct adm_cmd *cmd, const struct cfg_ctx *ctx,
 	tmp_ctx.cmd = cmd;
 
 	if (iterate_vols && iterate_conns) {
-		// BSR-1395 for each connection, process all associated volumes sequentially before proceeding to the next connection.
+		// for each connection, process all associated volumes sequentially before proceeding to the next connection.
 		for_each_connection(conn, &res->connections) {
 			if (conn->ignore)
 				continue;
@@ -794,7 +787,7 @@ int call_cmd(const struct adm_cmd *cmd, const struct cfg_ctx *ctx,
 		}
 	} else if (iterate_vols) {
 
-		// DW-1459 Set KEEP_RUNNING to run attach_cmd on all volumes.
+		// Set KEEP_RUNNING to run attach_cmd on all volumes.
 		bool is_attach = (cmd == &attach_cmd);
 		if (is_attach)
 			on_error = KEEP_RUNNING;
@@ -802,7 +795,7 @@ int call_cmd(const struct adm_cmd *cmd, const struct cfg_ctx *ctx,
 		for_each_volume(vol, &res->me->volumes) {
 			tmp_ctx.vol = vol;
 			ret = __call_cmd_fn(&tmp_ctx, on_error);
-		// DW-1459 attach_cmd runs on all volumes, regardless of return value.
+		// attach_cmd runs on all volumes, regardless of return value.
 			if (is_attach)
 				continue;
 
@@ -956,7 +949,7 @@ static int sh_resources_list(const struct cfg_ctx *ctx)
 {
 	struct d_resource *res;
 	for_each_resource(res, &config) {
-		// BSR-1099 get resource list without verifying hostname when using -i option
+		// get resource list without verifying hostname when using -i option
 		if (res->ignore && !ignore_hostname)
 			continue;
 		if (is_bsr_top != res->stacked)
@@ -966,7 +959,7 @@ static int sh_resources_list(const struct cfg_ctx *ctx)
 	return 0;
 }
 
-// DW-1249 get specified option value from resource.
+// get specified option value from resource.
 static int sh_resource_option(const struct cfg_ctx *ctx)
 {
 	struct d_resource *res = ctx->res;
@@ -994,7 +987,7 @@ static int sh_resource_option(const struct cfg_ctx *ctx)
 	return 0;
 }
 
-// BSR-718 move svc-auto-xxx option to node option
+// move svc-auto-xxx option to node option
 static int sh_node_option(const struct cfg_ctx *ctx)
 {
 	struct d_resource *res = ctx->res;
@@ -1060,7 +1053,7 @@ static int sh_udev(const struct cfg_ctx *ctx)
 		return 1;
 	}
 
-	// BSR-386 rename "bsr" to "bsr" to be the same as name of major device due to pvcreate error
+	// Match the block major device name to avoid pvcreate errors.
 	if (!strncmp(vol->device, "/dev/bsr", 8))
 		printf("DEVICE=%s\n", vol->device + 5);
 	else
@@ -1167,7 +1160,6 @@ static int sh_mod_parms(const struct cfg_ctx *ctx)
 	return 0;
 }
 
-// BSR-675
 static int sh_peer_node_id(const struct cfg_ctx *ctx)
 {
 	struct connection *conn = ctx->conn;
@@ -1180,17 +1172,15 @@ static int sh_dev_vnr(const struct cfg_ctx *ctx)
 	printf("%u\n", vol->vnr);
 	return 0;
 }
-// BSR-688
 static int sh_peer_node_name(const struct cfg_ctx *ctx)
 {
 	printf("%s\n", ctx->conn->peer->on_hosts.stqh_first->name);
 	return 0;
 }
 
-// BSR-808 look up the peer's node-id and name list
+// look up the peer's node-id and name list
 static int sh_peer_nodes(const struct cfg_ctx *ctx)
 {
-	// BSR-1559
 	printf("%s %s\n", ctx->conn->peer->node_id, ctx->conn->peer->group ? ctx->conn->peer->group : ctx->conn->peer->on_hosts.stqh_first->name);
 	return 0;
 }
@@ -1224,7 +1214,6 @@ static void free_host_info(struct d_host_info *hi)
 		vol = n;
 	}
 
-	// BSR-1409
 	if(!hi->address.is_hname_address) {
 		free(hi->address.addr);
 		free(hi->address.af);
@@ -1247,7 +1236,7 @@ static void free_options(struct options *options)
 	}
 }
 
-/* BSR-1635: userdata option names are heap-allocated (strdup'd), so they
+/* userdata option names are heap-allocated (strdup'd), so they
  * must be freed explicitly. Regular options use static field_def->name
  * strings which must NOT be freed, hence the separate function. */
 static void free_userdata_options(struct options *options)
@@ -1275,7 +1264,6 @@ static void free_config()
 	f = STAILQ_FIRST(&config);
 	while (f) {
 		free(f->name);
-		// BSR-1409
 		group = STAILQ_FIRST(&f->all_groups);
 		while(group) {
 			gth = STAILQ_NEXT(group, link);
@@ -1539,7 +1527,6 @@ bool del_opt(struct options *base, const char * const name)
 	return false;
 }
 
-// BSR-1552
 #ifdef _LIN
 int adm_minor_mount_path(const struct cfg_ctx *ctx)
 {
@@ -1605,7 +1592,6 @@ int adm_new_minor(const struct cfg_ctx *ctx)
 	return ex;
 }
 
-// BSR-718
 static int adm_node(const struct cfg_ctx *ctx)
 {
 	struct d_resource *res = ctx->res;
@@ -1629,6 +1615,7 @@ static int adm_resource(const struct cfg_ctx *ctx)
 {
 	struct d_resource *res = ctx->res;
 	char *argv[MAX_ARGS];
+	char *userdata = NULL, *userdata_arg = NULL;
 	int argc = 0, ex;
 	bool do_new_resource = (ctx->cmd == &new_resource_cmd);
 	bool reset = (ctx->cmd == &res_options_defaults_cmd);
@@ -1642,12 +1629,23 @@ static int adm_resource(const struct cfg_ctx *ctx)
 		argv[NA(argc)] = "--set-defaults";
 	if (reset || do_new_resource)
 		make_options(argv[NA(argc)], &res->res_options);
+	if (reset || do_new_resource) {
+		userdata = serialize_userdata(&res->userdata);
+		/* Empty defaults already clear userdata; omit the new attribute when
+		 * possible so resources without userdata still work on older engines. */
+		if (*userdata) {
+			m_asprintf(&userdata_arg, "--userdata=%s", userdata);
+			argv[NA(argc)] = userdata_arg;
+		}
+	}
 	add_setup_options(argv, &argc, ctx->cmd->bsrsetup_ctx);
 	if (do_new_resource)
 		add_up_options(argv, &argc, ctx);
 	argv[NA(argc)] = NULL;
 
 	ex = m_system_ex(argv, SLEEPS_SHORT, res->name, sh_varname, adjust_with_progress, dry_run, verbose);
+	free(userdata_arg);
+	free(userdata);
 	if (!ex && do_new_resource && do_register)
 		register_resource(res->name, config_save);
 	return ex;
@@ -1790,7 +1788,6 @@ int _adm_bsrmeta(const struct cfg_ctx *ctx, int flags, char *argument)
 	argv[NA(argc)] = (char *)ctx->cmd->name;
 	if (argument)
 		argv[NA(argc)] = argument;
- // DW-774
 	if (ctx->cmd->bsrsetup_ctx)
 		add_setup_options(argv, &argc, ctx->cmd->bsrsetup_ctx);
 	argv[NA(argc)] = 0;
@@ -1856,12 +1853,25 @@ static int adm_bsrsetup(const struct cfg_ctx *ctx)
 	return _adm_bsrsetup(ctx, ctx->cmd->takes_long ? SLEEPS_LONG : SLEEPS_SHORT);
 }
 
-// BSR-823
+#include "check_fs_timeout.h"
 static int adm_primary(const struct cfg_ctx *ctx)
 {
 	const char *opt_name = "--skip-check-fs";
 	const char *opt_name2 = "--full-sync-on-fail";
 	struct d_name *opt;
+    /* One CLI invocation may promote multiple resources. Preserve the value
+     * after consuming this userspace-only backend option the first time. */
+    static unsigned int fs_timeout = CHECK_FS_TIMEOUT_DEFAULT;
+    static bool fs_timeout_set = false;
+    while ((opt = find_backend_option("--check-fs-timeout"))) {
+        const char *value = strchr(opt->name, '=');
+        if (!force_primary || !value || !parse_check_fs_timeout(value + 1, &fs_timeout)) {
+            CLI_ERRO_LOG_STDERR(false, "--check-fs-timeout requires --force and an integer from 0 to %u seconds (0: unlimited).", CHECK_FS_TIMEOUT_MAX);
+            return E_SYNTAX;
+        }
+        STAILQ_REMOVE(&backend_options, opt, d_name, link);
+        fs_timeout_set = true;
+    }
 	opt = find_backend_option(opt_name);
 
 	ctx->res->me->full_sync_on_fail = false;
@@ -1879,11 +1889,10 @@ static int adm_primary(const struct cfg_ctx *ctx)
 			} else {
 				do_check_fs = false;
 			}
-			// BSR-1602 remove --skip-check-fs from backend options
+			// remove --skip-check-fs from backend options
 			STAILQ_REMOVE(&backend_options, opt, d_name, link);
 		}
 
-		// BSR-1549
 		opt = find_backend_option(opt_name2);
 		if (opt) {
 			if (strlen(opt->name) > strlen(opt_name2)) {
@@ -1894,13 +1903,17 @@ static int adm_primary(const struct cfg_ctx *ctx)
 			} else {
 				ctx->res->me->full_sync_on_fail = true;
 			}
-			// BSR-1602 remove --full-sync-on-fail from backend options
+			// remove --full-sync-on-fail from backend options
 			STAILQ_REMOVE(&backend_options, opt, d_name, link);
 		}
 
 		// run bsrsetup check-fs if --force primary and no --skip-check-fs option
 		if (do_check_fs) {
-			char *argv[4] = {bsrsetup, "check-fs", NULL, NULL};
+			char *argv[5] = {bsrsetup, "check-fs", NULL, NULL, NULL};
+            char timeout_arg[32];
+            snprintf(timeout_arg, sizeof(timeout_arg), "--timeout=%u", fs_timeout);
+            if (fs_timeout_set)
+                argv[3] = timeout_arg;
 			struct d_volume *vol = ctx->vol;
 			struct cfg_ctx tmp_ctx = *ctx;
 			int rv = 0;
@@ -1908,8 +1921,19 @@ static int adm_primary(const struct cfg_ctx *ctx)
 			for_each_volume(vol, &ctx->res->me->volumes) {
 				tmp_ctx.vol = vol;
 				argv[2] = ssprintf("%d", tmp_ctx.vol->device_minor);
-				rv = m_system_ex(argv, SLEEPS_LONG, tmp_ctx.res->name, sh_varname, adjust_with_progress, dry_run, verbose);
+                /* A finite check gets startup/cleanup time for its diagnostic.
+                 * Unlimited checks also disable the outer watchdog. */
+                rv = m_system_ex_timeout(argv, SLEEPS_LONG, tmp_ctx.res->name,
+                    sh_varname, adjust_with_progress, dry_run, verbose,
+                    fs_timeout ? fs_timeout + 30 : 0);
 				if (rv) {
+                    /* A wrapper supervision failure is not a filesystem error. */
+                    if (rv < 0 || rv == 0x100)
+                        return E_EXEC_ERROR;
+                    /* Cancellation, timeout and a failed volume guard must abort even
+                     * when diagnostics are suppressed or full sync is allowed. */
+                    if ((rv >= 128 && rv <= 255) || rv == CHECK_FS_TIMEOUT_EXIT_CODE || rv == CHECK_FS_VOLUME_ERROR)
+                        return rv;
 					fs_check_failed = true;
 					if(ctx->res->me->full_sync_on_fail)
 						continue;
@@ -1965,7 +1989,7 @@ static int __adm_bsrsetup_silent(const struct cfg_ctx *ctx)
 	/* see bsrsetup.c, print_config_error():
 	 *  11: some unspecific state change error.
 	 *  17: SS_NO_UP_TO_DATE_DISK */
-	// BSR-174 error output to console when invalidate fails
+	// error output to console when invalidate fails
 	if (rv == 11 || rv == 17)
 		rw = write(fileno(stderr), buffer, s);
 
@@ -2043,7 +2067,7 @@ static int adm_invalidate(const struct cfg_ctx *ctx)
 
 	rv = call_cmd(&invalidate_setup_cmd, ctx, KEEP_RUNNING);
 
-	// BSR-1025 changed not to set up full sync. (invalidate_meta_cmd)
+	// changed not to set up full sync. (invalidate_meta_cmd)
 #if 0
 	if (rv == 11 || rv == 17) {
 		/* see bsrsetup.c, print_config_error():
@@ -2115,6 +2139,12 @@ static int adm_khelper(const struct cfg_ctx *ctx)
 #else // _LIN
 	char *argv[] = { "/bin/sh", "-c", NULL, NULL };
 #endif
+	if (check_handler) {
+		handler_query_result = get_opt_val(&res->handlers, ctx->cmd->name, NULL) ?
+			BSR_HANDLER_REGISTERED : BSR_HANDLER_UNREGISTERED;
+		return 0;
+	}
+
 	setenv("BSR_CONF", config_save, 1);
 	setenv("BSR_RESOURCE", res->name, 1);
 	setenv_node_id_and_uname(res);
@@ -2285,7 +2315,6 @@ static int adm_path(const struct cfg_ctx *ctx)
 	argv[NA(argc)] = ssprintf_addr(path->my_address);
 	argv[NA(argc)] = ssprintf_addr(path->connect_to);
 
-	// BSR-1387
 	if (!strncmp(ctx->cmd->name, "new-path", 8)) 
 		argv[NA(argc)] = ssprintf("%d", global_options.disable_ip_verification);
 
@@ -2311,7 +2340,7 @@ int _proxy_connect_name_len(const struct d_resource *res, const struct connectio
 {
 	struct path *path = STAILQ_FIRST(&conn->paths); /* multiple paths via proxy, later! */
 
-	// DW-1426 avoid crash when no proxy exists.
+	// avoid crash when no proxy exists.
 	if (!path ||
 		!path->peer_proxy ||
 		!path->my_proxy)
@@ -2327,7 +2356,7 @@ char *_proxy_connection_name(char *conn_name, const struct d_resource *res, cons
 {
 	struct path *path = STAILQ_FIRST(&conn->paths); /* multiple paths via proxy, later! */
 
-	// DW-1426 avoid crash when no proxy exists.
+	// avoid crash when no proxy exists.
 	if (!path ||
 		!path->peer_proxy ||
 		!path->my_proxy)
@@ -2352,13 +2381,12 @@ int do_proxy_conn_up(const struct cfg_ctx *ctx)
 	for_each_connection(conn, &ctx->res->connections) {
 		struct path *path = STAILQ_FIRST(&conn->paths); /* multiple paths via proxy, later! */
 
-		// DW-1426
 		if (!path || !path->my_proxy || !path->peer_proxy)
 			continue;
 
 		conn_name = proxy_connection_name(ctx->res, conn);
 
-		// DW-1426 avoid crash when no proxy exists.
+		// avoid crash when no proxy exists.
 		if (conn_name == (char*)0)
 			continue;
 
@@ -2396,13 +2424,12 @@ int do_proxy_conn_plugins(const struct cfg_ctx *ctx)
 	for_each_connection(conn, &ctx->res->connections) {
 		struct path *path = STAILQ_FIRST(&conn->paths); /* multiple paths via proxy, later! */
 
-		// DW-1426
 		if (!path || !path->my_proxy || !path->peer_proxy)
 			continue;
 
 		conn_name = proxy_connection_name(ctx->res, conn);
 
-		// DW-1426 avoid crash when no proxy exists.
+		// avoid crash when no proxy exists.
 		if (conn_name == (char*)0)
 			continue;
 
@@ -2450,13 +2477,12 @@ int do_proxy_conn_down(const struct cfg_ctx *ctx)
 	for_each_connection(conn, &res->connections) {
 		struct path *path = STAILQ_FIRST(&conn->paths); /* multiple paths via proxy, later! */
 
-		// DW-1426
 		if (!path || !path->my_proxy || !path->peer_proxy)
 			continue;
 
 		conn_name = proxy_connection_name(ctx->res, conn);
 
-		// DW-1426 avoid crash when no proxy exists.
+		// avoid crash when no proxy exists.
 		if (conn_name == (char*)0)
 			continue;
 
@@ -2484,7 +2510,7 @@ static int check_proxy(const struct cfg_ctx *ctx, int do_up)
 
 	if (!path->my_proxy) {
 		return 0;
-#if 0 // DW-1719 Ignore connections that do not use proxy
+#if 0 // Ignore connections that do not use proxy
 		if (all_resources)
 			return 0;
 		err("%s:%d: In resource '%s',no proxy config for connection %sfrom '%s' to '%s'%s.\n",
@@ -2500,13 +2526,12 @@ static int check_proxy(const struct cfg_ctx *ctx, int do_up)
 	if (!ignore_hostname)
 		proxy_on_hosts_match = hostname_in_list(hostname, &path->my_proxy->on_hosts);
 
-	// BSR-1409
 	if (path->my_proxy->group) {
 		struct d_group_info *group_info = NULL;
 		struct d_host_info *host;
 		bool found = false;
 
-		// BSR-1656 Prefer explicit proxy on-hosts match for external proxy setups.
+		// Prefer explicit proxy on-hosts match for external proxy setups.
 		// If not matched, fall back to group member validation.
 		if (proxy_on_hosts_match)
 			found = true;
@@ -2627,7 +2652,6 @@ static int adm_up(const struct cfg_ctx *ctx)
 			schedule_deferred_cmd(&attach_cmd, &tmp_ctx, CFG_DISK);
 	}
 
-	// BSR-1392
 	persist_role_ctx.no_handler = tmp_ctx.no_handler;
 	schedule_deferred_cmd(&apply_persist_role_cmd, &persist_role_ctx, CFG_DISK);
 
@@ -2759,7 +2783,7 @@ int ctx_by_name(struct cfg_ctx *ctx, const char *id, checks check)
 		*conn_or_hostname++ = '\0';
 
 	res = res_by_name(res_name);
-	// DW-1719 Added option to ignore hostname check
+	// Added option to ignore hostname check
 	if (!res || (!ignore_hostname && res->ignore))
 		return -ENOENT;
 	ctx->res = res;
@@ -3104,7 +3128,6 @@ static int adm_wait_ci(const struct cfg_ctx *ctx)
 			int pid = getpid();
 
 #ifdef _WIN
-			// BSR-1109 
 			pid = cygwin_internal(CW_CYGWIN_PID_TO_WINPID, pid);
 #endif
 			printf(" To abort waiting for BSR connections, kill this process: kill %u\n", pid);
@@ -3283,7 +3306,8 @@ void print_usage_and_exit(struct adm_cmd *cmd, const char *addinfo, int status)
 
 	for (opt = general_admopt; opt->name; opt++)
 		print_option(opt);
-	if (cmd && cmd->bsrsetup_ctx) {
+	/* The wildcard marker has no fields to enumerate. */
+	if (cmd && cmd->bsrsetup_ctx && cmd->bsrsetup_ctx != &wildcard_ctx) {
 		const struct field_def *field;
 
 		printf("\nOPTIONS FOR %s:\n", cmd->name);
@@ -3313,7 +3337,7 @@ void print_usage_and_exit(struct adm_cmd *cmd, const char *addinfo, int status)
 
 void verify_ips(struct d_resource *res, int is_dump)
 {
-	/* BSR-1557 For dump commands, skip IP verification when local me belongs to a group.
+	/* For dump commands, skip IP verification when local me belongs to a group.
 	 * This suppresses both the error message and config_valid invalidation. */
 	if (is_dump && res && res->me &&
 	    (res->me->group && res->me->group[0]))
@@ -3490,7 +3514,8 @@ static void recognize_all_bsrsetup_options(void)
 		const struct adm_cmd *cmd = cmds[i];
 		const struct field_def *field;
 
-		if (!cmd->bsrsetup_ctx)
+		/* The wildcard marker accepts backend options without a field list. */
+		if (!cmd->bsrsetup_ctx || cmd->bsrsetup_ctx == &wildcard_ctx)
 			continue;
 
 		for (field = cmd->bsrsetup_ctx->fields; field->name; field++) {
@@ -3547,20 +3572,26 @@ int parse_options(int argc, char **argv, struct adm_cmd **cmd, char ***resource_
 		if (c == -1)
 			break;
 		switch (c) {
+		case 258: /* Internal registration query; never execute a handler. */
+			*cmd = find_cmd(optarg);
+			if (!*cmd || (*cmd)->function != adm_khelper)
+				goto help;
+			check_handler = true;
+			break;
 		case 257:  /* bsrsetup option */
 			{
 				struct option *option = &admopt[longindex];
 				char *opt;
-				// BSR-823
 				if (!strcmp(option->name, "force")) {
 					if (!optarg || (optarg && !strcmp(option->name, "true")))
 						force_opt = true;
 				}
 				if (optarg)
-					opt = ssprintf("--%s=%s", option->name, optarg);
+					m_asprintf(&opt, "--%s=%s", option->name, optarg);
 				else
-					opt = ssprintf("--%s", option->name);
+					m_asprintf(&opt, "--%s", option->name);
 				insert_tail(&backend_options_check, names_from_str(opt));
+				free(opt);
 			}
 			break;
 		case 'S':
@@ -3575,7 +3606,7 @@ int parse_options(int argc, char **argv, struct adm_cmd **cmd, char ***resource_
 		case 'T':
 			llevel = TRACE_LEVEL;
 			break;
-		case 'i': // DW-1719 Added option to ignore hostname check
+		case 'i': // Added option to ignore hostname check
 			ignore_hostname = 1;
 			break;
 		case 'c':
@@ -3706,6 +3737,10 @@ int parse_options(int argc, char **argv, struct adm_cmd **cmd, char ***resource_
 		print_usage_and_exit(*cmd, "No command specified", E_USAGE);
 	}
 
+	if (check_handler && (!(*resource_names)[0] || (*resource_names)[1] ||
+		!strcmp((*resource_names)[0], "all")))
+		goto help;
+
 	/*
 	 * The backend (bsrsetup) options are command specific.  Make sure that only
 	 * setup options that this command recognizes are used.
@@ -3738,7 +3773,6 @@ int parse_options(int argc, char **argv, struct adm_cmd **cmd, char ***resource_
 	}
 	STAILQ_CONCAT(&backend_options, &backend_options_check);
 
-	// BSR-823
 	if (!strcmp((*cmd)->name, "primary") && force_opt)
 		force_primary = true;
 
@@ -3791,13 +3825,15 @@ char *config_file_from_arg(char *arg)
 	if (minor >= 0) {
 		f = lookup_minor(minor);
 		if (!f) {
-			err("Don't know which config file belongs to minor %d, trying default ones...\n", minor);
+			if (!check_handler)
+				err("Don't know which config file belongs to minor %d, trying default ones...\n", minor);
 			return NULL;
 		}
 	} else {
 		f = lookup_resource(arg);
 		if (!f) {
-			err("Don't know which config file belongs to resource %s, trying default ones...\n", arg);
+			if (!check_handler)
+				err("Don't know which config file belongs to resource %s, trying default ones...\n", arg);
 			return NULL;
 		}
 	}
@@ -3874,14 +3910,162 @@ void die_if_no_resources(void)
 	}
 }
 
+/* Configuration-only lookup: do not select a single res->me or consult the driver. */
+static int find_node_matches(struct d_host_info *host, unsigned int depth)
+{
+	struct d_resource *lower;
+	struct d_host_info *candidate;
+
+	if (host->by_address)
+		return host->address.af && host->address.addr &&
+			(have_ip(host->address.af, host->address.addr, ifreq_list) ||
+			 !strcmp(hostname, host->address.addr));
+	if (host->lower_name) {
+		if (!depth)
+			return 0;
+		for_each_resource(lower, &config) {
+			if (strcmp(lower->name, host->lower_name))
+				continue;
+			for_each_host(candidate, &lower->all_hosts)
+				if (find_node_matches(candidate, depth - 1))
+					return 1;
+		}
+		return 0;
+	}
+	return !STAILQ_EMPTY(&host->on_hosts) &&
+		(hostname_in_list(hostname, &host->on_hosts) ||
+		 !strcmp("_this_host", STAILQ_FIRST(&host->on_hosts)->name));
+}
+
+static const char *find_node_name(struct d_host_info *host, char *buffer)
+{
+	if (host->node_name)
+		return host->node_name;
+	if (STAILQ_EMPTY(&host->on_hosts))
+		return host->lower_name ? host->lower_name : hostname;
+	if (!strcmp("_this_host", STAILQ_FIRST(&host->on_hosts)->name))
+		return hostname;
+	return _names_to_str(buffer, &host->on_hosts);
+}
+
+static int adm_find_node(const struct cfg_ctx *ctx)
+{
+	struct d_host_info *host, *member;
+	struct d_resource *res;
+	unsigned int depth = 0;
+	char name_buffer[NAMES_STR_SIZE + 1];
+	int xml = ctx->cmd == &find_node_xml_cmd;
+
+	for_each_resource(res, &config)
+		depth++;
+	if (xml)
+		printf("  <resource id=\"%s\">\n    <nodes>\n", esc_xml(ctx->res->name));
+	else
+		printf("%s\n", ctx->res->name);
+	for_each_host(host, &ctx->res->all_hosts) {
+		if (!find_node_matches(host, depth))
+			continue;
+		if (!xml) {
+			printf("  %s", find_node_name(host, name_buffer));
+			if (host->group)
+				printf(" group:%s", host->group);
+			putchar('\n');
+			continue;
+		}
+		printf("      <node name=\"%s\"", esc_xml((char *)find_node_name(host, name_buffer)));
+		if (host->group)
+			printf(" group=\"%s\"", esc_xml(host->group));
+		printf(">\n");
+		if (host->group) {
+			printf("        <members>\n");
+			for_each_host(member, &ctx->res->all_hosts) {
+				if (member->group && !strcmp(member->group, host->group))
+					printf("          <member>%s</member>\n", esc_xml((char *)find_node_name(member, name_buffer)));
+			}
+			printf("        </members>\n");
+		} else {
+			printf("        <members></members>\n");
+		}
+		printf("      </node>\n");
+	}
+	if (xml)
+		printf("    </nodes>\n  </resource>\n");
+	return 0;
+}
+
+static int run_find_node(struct adm_cmd *cmd, char **names)
+{
+	struct cfg_ctx ctx = { };
+	struct d_resource *res;
+	int all = !strcmp(names[0], "all");
+
+	/* Validate every selector before starting an XML document. */
+	if (names[1]) {
+		err("%s expects one resource name or all\n", cmd->name);
+		return E_USAGE;
+	}
+	if (!all) {
+		for_each_resource(res, &config)
+			if (!strcmp(res->name, names[0]))
+				break;
+		if (!res) {
+			err("Resource '%s' not defined in configuration\n", names[0]);
+			return E_USAGE;
+		}
+	}
+	ctx.cmd = cmd;
+	if (cmd == &find_node_xml_cmd)
+		printf("<resources>\n");
+	for_each_resource(res, &config) {
+		if (!all && strcmp(res->name, names[0]))
+			continue;
+		ctx.res = res;
+		adm_find_node(&ctx);
+	}
+	if (cmd == &find_node_xml_cmd)
+		printf("</resources>\n");
+	if (fflush(stdout) == EOF)
+		return E_EXEC_ERROR;
+	return ferror(stdout) ? E_EXEC_ERROR : 0;
+}
+
+static void maybe_exec_legacy_bsradm(char **argv)
+{
+	const struct version *driver_version = bsr_driver_version(FALLBACK_TO_UTILS);
+
+	if (driver_version->version.major == 8 &&
+	    driver_version->version.minor == 3) {
+#ifdef BSR_LEGACY_83
+		/* This bsradm warned already... */
+		setenv("BSR_DONT_WARN_ON_VERSION_MISMATCH", "1", 0);
+		add_lib_bsr_to_path();
+		execvp(bsradm_83, argv);
+		err("execvp() failed to exec %s: %m\n", bsradm_83);
+#else
+		config_help_legacy("bsradm", driver_version);
+#endif
+		exit(E_EXEC_ERROR);
+	}
+	if (driver_version->version.major == 8 &&
+	    driver_version->version.minor == 4) {
+#ifdef BSR_LEGACY_84
+		/* This bsradm warned already... */
+		setenv("BSR_DONT_WARN_ON_VERSION_MISMATCH", "1", 0);
+		add_lib_bsr_to_path();
+		execvp(bsradm_84, argv);
+		err("execvp() failed to exec %s: %m\n", bsradm_84);
+#else
+		config_help_legacy("bsradm", driver_version);
+#endif
+		exit(E_EXEC_ERROR);
+	}
+}
+
 extern char* lprogram;
 extern char* lcmd;
-// BSR-614
 extern int llevel;
-// BSR-1031
 extern int lstatus;
 extern char execution_log[512];
-// BSR-1112
 extern char lpath[256];
 int main(int argc, char **argv)
 {
@@ -3898,15 +4082,14 @@ int main(int argc, char **argv)
 
 	lprogram = basename(argv[0]);
 
-	// BSR-1112
 	bsr_log_path();
-	// BSR-1031 set execution_log, output on error
+	// set execution_log, output on error
 	set_exec_log(argc, argv);
 
 	initialize_err();
 	initialize_deferred_cmds();
 #ifdef _WIN
-	// BSR-1182 returns an error if it has not been rebooted after installation.
+	// returns an error if it has not been rebooted after installation.
 	if (!is_reboot_after_installation()) {
 		CLI_ERRO_LOG_PEEROR(false, "The reboot did not proceed after the new installation. Please proceed with the reboot first.");
 		return -112;
@@ -3953,10 +4136,10 @@ int main(int argc, char **argv)
 		return rv;
 
 	lcmd = (char *)cmd->name;
-	// BSR-1031
 	lstatus = cmd->is_status_cmd;
 	// execution_log output
-	bsr_exec_log();
+	if (!check_handler)
+		bsr_exec_log();
 
 	if (config_test && !cmd->test_config) {
 		err("The --config-to-test (-t) option is only allowed "
@@ -3999,7 +4182,6 @@ int main(int argc, char **argv)
 	else
 		config_save = canonify_path(config_file);
 
-	// DW-1569
 	parse_file = config_file;
 
 	my_parse();
@@ -4032,10 +4214,13 @@ int main(int argc, char **argv)
 		exit(E_CONFIG_INVALID);
 	}
 
-	// DW-889 parsing running_config before post_parse().
-	// BSR-446 fix adjust-with-progress segfault
+	if (cmd == &find_node_cmd || cmd == &find_node_xml_cmd)
+		return run_find_node(cmd, resource_names);
+
+	// parsing running_config before post_parse().
+	// fix adjust-with-progress segfault
 	// exclude adjust_cmd and adjust_wp_cmd. it will be run in _adm_adjust().
-	// BSR-721 exclude the cmd with need_peer set. it will output "invalid host" error.
+	// exclude the cmd with need_peer set. it will output "invalid host" error.
 	if (!cmd->need_peer && !cmd->exclude_parse_show) {
 		char *temp_file = config_file;
 		int temp_config_valid = config_valid;
@@ -4052,6 +4237,8 @@ int main(int argc, char **argv)
 	}
 
 	post_parse(&config, cmd->is_proxy_cmd && !ignore_hostname ? MATCH_ON_PROXY : 0);
+	if (!config_valid)
+		exit(E_CONFIG_INVALID);
 	CLI_TRAC_LOG(false, "post_parse called : cmd->is_proxy_cmd(%s)", cmd->is_proxy_cmd ? "true" : "false");
 
 	if (!is_dump || dry_run || verbose)
@@ -4060,11 +4247,6 @@ int main(int argc, char **argv)
 		do_register = 0;
 
 	count_resources();
-
-#if 0 // TODO : usage count 기능 정리 필요
-	if (cmd->uc_dialog)
-		uc_node(global_options.usage_count);
-#endif
 
 	ctx.cmd = cmd;
 	if (cmd->res_name_required || resource_names[0]) {
@@ -4085,7 +4267,6 @@ int main(int argc, char **argv)
 				die_if_no_resources();
 			/* verify ips first, for all of them */
 			for_each_resource(res, &config) {
-				// BSR-1557
 				verify_ips(res, is_dump);
 			}
 			if (!config_valid)
@@ -4160,7 +4341,6 @@ int main(int argc, char **argv)
 					r = 0;
 				}
 				if (!ctx.res) {
-					// DW-889
 					ctx.res = res_by_name(resource_names[i]);
 					if(ctx.res && ctx.res->ignore) {
 						err("'%s' ignored, invalid host.\n", resource_names[i]);
@@ -4205,7 +4385,6 @@ int main(int argc, char **argv)
 						rv = E_USAGE;
 					continue;
 				}
-				// BSR-1557
 				verify_ips(ctx.res, is_dump);
 				if (!is_dump && !config_valid)
 					exit(E_CONFIG_INVALID);
@@ -4241,9 +4420,10 @@ int main(int argc, char **argv)
 		free(admopt);
 	free_btrees();
 
-	bsr_done_log(rv);
+	if (!check_handler)
+		bsr_done_log(rv);
 
-	return rv;
+	return check_handler && !rv ? handler_query_result : rv;
 }
 
 void yyerror(char *text)

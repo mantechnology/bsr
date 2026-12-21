@@ -53,7 +53,7 @@ SHELL=/bin/bash
 # variables meant to be overridden from the make command line
 DESTDIR ?= /
 
-# DW-1719: Detect os
+# Detect os
 is_win32 =
 
 
@@ -91,7 +91,7 @@ endif
 
 bsradm-obj = bsradm_scanner.o bsradm_parser.o bsradm_postparse.o \
 	      bsradm_main.o bsradm_adjust.o bsradm_dump.o bsrtool_common.o \
-	      bsradm_usage_cnt.o bsr_buildtag.o registry.o config_flags.o \
+	      bsradm_metadata.o bsr_buildtag.o registry.o config_flags.o \
 	      libgenl.o bsr_nla.o shared_tool.o shared_main.o shared_parser.o
 
 bsrsetup-obj = libgenl.o registry.o bsrsetup.o bsrtool_common.o \
@@ -157,7 +157,7 @@ uninstall:
 	rm -f $(DESTDIR)/sbin/{bsrsetup,bsradm,bsrmeta}
 
 spell:
-	for f in bsradm_adjust.c bsradm_main.c bsradm_parser.c bsradm_usage_cnt.c bsrmeta.c bsrsetup.c bsrtool_common.c; do \
+	for f in bsradm_adjust.c bsradm_main.c bsradm_parser.c bsradm_metadata.c bsrmeta.c bsrsetup.c bsrtool_common.c; do \
 	 	aspell --save-repl --dont-backup --personal=./../documentation/aspell.en.per check $$f; \
 	done
 

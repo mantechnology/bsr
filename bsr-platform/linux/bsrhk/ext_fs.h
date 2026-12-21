@@ -88,7 +88,7 @@ struct ext_super_block {
 		__le64  s_mmp_block;            /* Block for multi-mount protection */
 		__le32  s_raid_stripe_width;    /* blocks on all data disks (N*stride)*/
 		__u8	s_log_groups_per_flex;  /* FLEX_BG group size */
-		__u8	s_reserved_char_pad;
+		__u8	s_checksum_type;	/* Metadata checksum algorithm */
 		__le16  s_reserved_pad;
 		__le64	s_kbytes_written;	/* nr of lifetime kilobytes written */
 		__le32	s_snapshot_inum;	/* Inode number of active snapshot */
@@ -109,7 +109,12 @@ struct ext_super_block {
 		__le64	s_last_error_block;	/* block involved of last error */
 		__u8	s_last_error_func[32];	/* function where the error happened */
 		__u8	s_mount_opts[64];
-		__le32	s_reserved[112];        /* Padding to the end of the block */
+		__le32	s_reserved_before_backup[3];
+/*24C*/	__le32	s_backup_bgs[2];	/* sparse_super2 backup groups */
+		__le32	s_reserved_before_csum_seed[7];
+/*270*/	__le32	s_checksum_seed;	/* Metadata checksum seed */
+		__le32	s_reserved[98];
+/*3FC*/	__le32	s_checksum;		/* Superblock CRC32C */
 };
 
 
@@ -127,7 +132,9 @@ struct ext_group_desc {
 		__le16	bg_free_inodes_count_lo;/* Free inodes count */
 		__le16	bg_used_dirs_count_lo;	/* Directories count */
 		__le16	bg_flags;		/* EXT4_BG_flags (INODE_UNINIT, etc) */
-		__u32	bg_reserved[2];		/* Likely block/inode bitmap checksum */
+		__le32	bg_exclude_bitmap_lo;
+		__le16	bg_block_bitmap_csum_lo;
+		__le16	bg_inode_bitmap_csum_lo;
 		__le16  bg_itable_unused_lo;	/* Unused inodes count */
 		__le16  bg_checksum;		/* crc16(sb_uuid+group+desc) */
 		__le32	bg_block_bitmap_hi;	/* Blocks bitmap block MSB */
@@ -137,17 +144,74 @@ struct ext_group_desc {
 		__le16	bg_free_inodes_count_hi;/* Free inodes count MSB */
 		__le16	bg_used_dirs_count_hi;	/* Directories count MSB */
 		__le16  bg_itable_unused_hi;    /* Unused inodes count MSB */
-		__u32	bg_reserved2[3];
+		__le32	bg_exclude_bitmap_hi;
+		__le16	bg_block_bitmap_csum_hi;
+		__le16	bg_inode_bitmap_csum_hi;
+		__u32	bg_reserved;
 };
 
 
 
 
-#define EXT_FEATURE_COMPAT_HAS_JOURNAL		0x0004
+#define EXT_FEATURE_COMPAT_DIR_PREALLOC	0x0001
+#define EXT_FEATURE_COMPAT_HAS_JOURNAL	0x0004
+#define EXT_FEATURE_COMPAT_EXT_ATTR	0x0008
+#define EXT_FEATURE_COMPAT_RESIZE_INODE	0x0010
+#define EXT_FEATURE_COMPAT_DIR_INDEX	0x0020
+#define EXT_FEATURE_COMPAT_SPARSE_SUPER2	0x0200
+#define EXT_FEATURE_COMPAT_FAST_COMMIT	0x0400
+#define EXT_FEATURE_COMPAT_STABLE_INODES	0x0800
+#define EXT_FEATURE_COMPAT_ORPHAN_FILE	0x1000
 
+#define EXT_FEATURE_RO_COMPAT_SPARSE_SUPER	0x0001
+#define EXT_FEATURE_RO_COMPAT_LARGE_FILE	0x0002
+#define EXT_FEATURE_RO_COMPAT_HUGE_FILE	0x0008
+#define EXT_FEATURE_RO_COMPAT_GDT_CSUM	0x0010
+#define EXT_FEATURE_RO_COMPAT_DIR_NLINK	0x0020
+#define EXT_FEATURE_RO_COMPAT_EXTRA_ISIZE	0x0040
+#define EXT_FEATURE_RO_COMPAT_QUOTA	0x0100
+#define EXT_FEATURE_RO_COMPAT_BIGALLOC	0x0200
+#define EXT_FEATURE_RO_COMPAT_METADATA_CSUM	0x0400
+#define EXT_FEATURE_RO_COMPAT_READONLY	0x1000
+#define EXT_FEATURE_RO_COMPAT_PROJECT	0x2000
+#define EXT_FEATURE_RO_COMPAT_VERITY	0x8000
+#define EXT_FEATURE_RO_COMPAT_ORPHAN_PRESENT	0x10000
+
+#define EXT_FEATURE_INCOMPAT_FILETYPE	0x0002
+#define EXT_FEATURE_INCOMPAT_RECOVER	0x0004
 #define EXT_FEATURE_INCOMPAT_JOURNAL_DEV	0x0008 /* Journal device */
 #define EXT_FEATURE_INCOMPAT_META_BG	0x0010
-#define EXT_FEATURE_INCOMPAT_64BIT		0x0080
+#define EXT_FEATURE_INCOMPAT_EXTENTS	0x0040
+#define EXT_FEATURE_INCOMPAT_64BIT	0x0080
+#define EXT_FEATURE_INCOMPAT_MMP		0x0100
+#define EXT_FEATURE_INCOMPAT_FLEX_BG	0x0200
+#define EXT_FEATURE_INCOMPAT_EA_INODE	0x0400
+#define EXT_FEATURE_INCOMPAT_CSUM_SEED	0x2000
+#define EXT_FEATURE_INCOMPAT_LARGEDIR	0x4000
+#define EXT_FEATURE_INCOMPAT_INLINE_DATA	0x8000
+#define EXT_FEATURE_INCOMPAT_ENCRYPT	0x10000
+#define EXT_FEATURE_INCOMPAT_CASEFOLD	0x20000
+
+/* These features retain the block bitmap and fixed metadata layout used here. */
+#define EXT_BITMAP_COMPAT_SUPPORTED (EXT_FEATURE_COMPAT_DIR_PREALLOC | \
+	EXT_FEATURE_COMPAT_HAS_JOURNAL | EXT_FEATURE_COMPAT_EXT_ATTR | \
+	EXT_FEATURE_COMPAT_RESIZE_INODE | EXT_FEATURE_COMPAT_DIR_INDEX | \
+	EXT_FEATURE_COMPAT_SPARSE_SUPER2 | EXT_FEATURE_COMPAT_FAST_COMMIT | \
+	EXT_FEATURE_COMPAT_STABLE_INODES | EXT_FEATURE_COMPAT_ORPHAN_FILE)
+#define EXT_BITMAP_RO_COMPAT_SUPPORTED (EXT_FEATURE_RO_COMPAT_SPARSE_SUPER | \
+	EXT_FEATURE_RO_COMPAT_LARGE_FILE | EXT_FEATURE_RO_COMPAT_HUGE_FILE | \
+	EXT_FEATURE_RO_COMPAT_GDT_CSUM | EXT_FEATURE_RO_COMPAT_DIR_NLINK | \
+	EXT_FEATURE_RO_COMPAT_EXTRA_ISIZE | EXT_FEATURE_RO_COMPAT_QUOTA | \
+	EXT_FEATURE_RO_COMPAT_METADATA_CSUM | EXT_FEATURE_RO_COMPAT_READONLY | \
+	EXT_FEATURE_RO_COMPAT_PROJECT | EXT_FEATURE_RO_COMPAT_VERITY | \
+	EXT_FEATURE_RO_COMPAT_ORPHAN_PRESENT)
+#define EXT_BITMAP_INCOMPAT_SUPPORTED (EXT_FEATURE_INCOMPAT_FILETYPE | \
+	EXT_FEATURE_INCOMPAT_EXTENTS | \
+	EXT_FEATURE_INCOMPAT_64BIT | EXT_FEATURE_INCOMPAT_MMP | \
+	EXT_FEATURE_INCOMPAT_FLEX_BG | EXT_FEATURE_INCOMPAT_EA_INODE | \
+	EXT_FEATURE_INCOMPAT_CSUM_SEED | EXT_FEATURE_INCOMPAT_LARGEDIR | \
+	EXT_FEATURE_INCOMPAT_INLINE_DATA | EXT_FEATURE_INCOMPAT_ENCRYPT | \
+	EXT_FEATURE_INCOMPAT_CASEFOLD)
 
 
 
@@ -156,6 +220,13 @@ static inline bool ext_has_feature_##name(struct ext_super_block *sb) \
 { \
 	return ((sb->s_feature_compat & \
 		cpu_to_le32(EXT_FEATURE_COMPAT_##flagname)) != 0); \
+} \
+
+#define EXT_FEATURE_RO_COMPAT_FUNCS(name, flagname) \
+static inline bool ext_has_feature_##name(struct ext_super_block *sb) \
+{ \
+	return ((sb->s_feature_ro_compat & \
+		cpu_to_le32(EXT_FEATURE_RO_COMPAT_##flagname)) != 0); \
 } \
 
 #define EXT_FEATURE_INCOMPAT_FUNCS(name, flagname) \
@@ -167,11 +238,19 @@ static inline bool ext_has_feature_##name(struct ext_super_block *sb) \
 
 
 EXT_FEATURE_COMPAT_FUNCS(has_journal,		HAS_JOURNAL)
+EXT_FEATURE_COMPAT_FUNCS(sparse_super2,	SPARSE_SUPER2)
+
+EXT_FEATURE_RO_COMPAT_FUNCS(bigalloc,		BIGALLOC)
+EXT_FEATURE_RO_COMPAT_FUNCS(sparse_super,	SPARSE_SUPER)
+EXT_FEATURE_RO_COMPAT_FUNCS(gdt_csum,		GDT_CSUM)
+EXT_FEATURE_RO_COMPAT_FUNCS(metadata_csum,	METADATA_CSUM)
 
 
 EXT_FEATURE_INCOMPAT_FUNCS(journal_dev,	JOURNAL_DEV)
 EXT_FEATURE_INCOMPAT_FUNCS(meta_bg,		META_BG)
 EXT_FEATURE_INCOMPAT_FUNCS(64bit,		64BIT)
+EXT_FEATURE_INCOMPAT_FUNCS(flex_bg,		FLEX_BG)
+EXT_FEATURE_INCOMPAT_FUNCS(csum_seed,		CSUM_SEED)
 
 
 #define EXT_MIN_BLOCK_SIZE		1024
@@ -182,10 +261,15 @@ EXT_FEATURE_INCOMPAT_FUNCS(64bit,		64BIT)
 
 #define EXT_SUPER_BLOCK_OFFSET		1024
 #define EXT_SUPER_BLOCK_SIZE		1024
+#define EXT_VALID_FS			0x0001
 #define EXT_SUPER_MAGIC				0xEF53		/* EXT2_SUPER_MAGIC, EXT3_SUPER_MAGIC, EXT4_SUPER_MAGIC*/
 
 
+#define EXT_BG_INODE_UNINIT	0x0001
 #define EXT_BG_BLOCK_UNINIT	0x0002	/* Block bitmap not in use */
+#define EXT_BG_INODE_ZEROED	0x0004
+#define EXT_BG_SUPPORTED (EXT_BG_INODE_UNINIT | EXT_BG_BLOCK_UNINIT | \
+	EXT_BG_INODE_ZEROED)
 
 inline unsigned long long ext_blocks_count(struct ext_super_block *es);
 unsigned long long ext_block_bitmap(struct ext_super_block *sb,

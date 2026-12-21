@@ -87,7 +87,6 @@ enum bsr_req_event {
 	 * oh, well... */
 	QUEUE_FOR_NET_WRITE,
 	QUEUE_FOR_NET_READ,
-	// DW-2042
 	QUEUE_FOR_PENDING_OOS,
 	QUEUE_FOR_SEND_OOS,
 
@@ -127,7 +126,7 @@ enum bsr_req_event {
 	RESTART_FROZEN_DISK_IO,
 	NOTHING_EVENT,
 
-	// BSR-1021 set when setting out of sync for an unconnected node. RQ_OOS_LOCAL_DONE is then set to state.
+	// set when setting out of sync for an unconnected node. RQ_OOS_LOCAL_DONE is then set to state.
 	OOS_SET_TO_LOCAL,
 };
 
@@ -244,7 +243,6 @@ enum bsr_req_state_bits {
 	/* p_peer_ack packet needs to be sent */
 	__RQ_PEER_ACK,
 
-	// DW-2042
 	/* this is a flag that you set if you are in the L_AHEAD state when replication occurs. */
 	__RQ_OOS_PENDING,
 	/* flag set to send out of sync when write is complete (__RQ_OOS_PENDING shall be previously set) */
@@ -252,9 +250,8 @@ enum bsr_req_state_bits {
 
 	__RQ_OOS_LOCAL_DONE,
 
-	// BSR-1039 if no slots are available on activity log at the time of the corresponding state setting, AL OOS is set to ensure data consistency even when Crashed Primary occurs.
+	// if no slots are available on activity log at the time of the corresponding state setting, AL OOS is set to ensure data consistency even when Crashed Primary occurs.
 	__RQ_IN_AL_OOS,
-	// BSR-843
 	__RQ_OOS_NET_DONE,
 };
 
@@ -290,7 +287,6 @@ enum bsr_req_state_bits {
 #define RQ_OOS_NET_QUEUED (1UL << __RQ_OOS_NET_QUEUED)
 #define RQ_OOS_LOCAL_DONE (1UL << __RQ_OOS_LOCAL_DONE)
 #define RQ_IN_AL_OOS		(1UL << __RQ_IN_AL_OOS)
-// BSR-843
 #define RQ_OOS_NET_DONE		(1UL << __RQ_OOS_NET_DONE)
 
 /* these flags go into rq_state[0],
@@ -308,7 +304,6 @@ enum bsr_req_state_bits {
 #define MR_WRITE       1
 #define MR_READ        2
 
-// DW-689
 #ifdef COMPAT_HAVE_BIO_ALLOC_CLONE
 static inline bool bsr_req_make_private_bio(struct bsr_device *device, struct bsr_request *req, struct bio *bio_src)
 #else
@@ -318,7 +313,7 @@ static inline bool bsr_req_make_private_bio(struct bsr_request *req, struct bio 
 	struct bio *bio = NULL;
 
 #ifdef COMPAT_HAVE_BIO_ALLOC_CLONE
-	// BSR-1173 prevent panic, check the device with get_ldev
+	// prevent panic, check the device with get_ldev
 	if (get_ldev(device)) {
 		bio = bio_alloc_clone(device->ldev->backing_bdev, bio_src, GFP_NOIO, &bsr_io_bio_set);
 		put_ldev(__FUNCTION__, device);
@@ -353,7 +348,7 @@ static inline bool bsr_req_is_write(struct bsr_request *req)
 struct bio_and_error {
 	struct bio *bio;
 #ifdef _LIN
-	ktime_t io_start_kt; // BSR-687
+	ktime_t io_start_kt;
 #endif
 	int error;
 };
@@ -379,7 +374,6 @@ extern bool bsr_should_do_remote(struct bsr_peer_device *, enum which_state);
 
 extern void bsr_free_accelbuf(struct bsr_device *device, char *buf, int size);
 
-// DW-1755
 extern void notify_io_error(struct bsr_device *device, struct bsr_io_error *io_error);
 
 /* this is in bsr_main.c */
@@ -433,6 +427,5 @@ static inline int req_mod(struct bsr_request *req,
 
 bool overlapping_resync_write(struct bsr_connection *connection, struct bsr_peer_request *peer_req);
 bool overlapping_local_write(struct bsr_device *device, struct bsr_peer_request *peer_req);
-// BSR-1258
 bool overlapping_resync_in_progress(struct bsr_connection *connection, struct bsr_peer_request *peer_req);
 #endif

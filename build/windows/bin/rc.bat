@@ -4,8 +4,8 @@ REM
 REM bsr rc batch file
 REM 
 
-REM BSR-1112
-for /f "tokens=*" %%a in ('bsrcon /get_log_path') do set BSR_LOG_DIR=%%a
+set "BSR_LOG_DIR=%~dp0..\log"
+for /f "tokens=2,*" %%A in ('reg query "HKLM\SYSTEM\CurrentControlSet\Services\bsrvflt" /v log_path 2^>nul') do if /i "%%A"=="REG_SZ" set "BSR_LOG_DIR=%%B"
 
 IF "%1" == "start" GOTO start
 IF "%1" == "stop"  GOTO stop
@@ -32,8 +32,6 @@ for /f "usebackq tokens=*" %%a in (`bsradm sh-md-idx all ^| findstr /C:".vhd"`) 
 
 REM for /f "usebackq tokens=*" %%a in (`bsradm sh-resources-list`) do (
 REM	bsradm sh-dev %%a > tmp_vol.txt
-REM	for /f "usebackq tokens=*"  %%b in (tmp_vol.txt) do bsrcon /letter %%b /init_thread
-REM	for /f "usebackq tokens=*"  %%b in (tmp_vol.txt) do bsrcon /letter %%b /start_volume
 REM	del tmp_vol.txt
 REM )
 
@@ -81,14 +79,6 @@ for /f "usebackq tokens=*" %%a in (`bsradm sh-resource all -T`) do (
 	)
 )
 
-REM BSR-1138
-:bsrmon_start
-for /f "tokens=*" %%a in ('bsrmon /get run') do set bsrmon_enabled=%%a
-if !bsrmon_enabled! == 1 (
-	bsrmon /start
-	echo [!date!_!time!] bsrmon start. >> %start_log%
-)
-
 endlocal
 
 
@@ -128,15 +118,7 @@ echo [%date%_%time%] Stopping all BSR resources >> %stop_log%
 
 setlocal EnableDelayedExpansion
 
-REM BSR-1138
-:bsrmon_stop
-for /f "tokens=*" %%a in ('bsrmon /get run') do set bsrmon_enabled=%%a
-if !bsrmon_enabled! == 1 (
-	bsrmon /stop running
-	echo [!date!_!time!] bsrmon stop. >> %stop_log%
-)
-
-REM BSR-593 auto-down by svc
+REM auto-down by svc
 for /f "usebackq tokens=*" %%a in (`bsradm sh-resource all`) do (
 	set DOWN=0
 
@@ -176,7 +158,6 @@ REM for /f "usebackq tokens=*" %%a in (`bsradm sh-resource all`) do (
 REM	bsradm sh-dev %%a > tmp_vol.txt
 REM MVL
 REM for /f "usebackq tokens=*"  %%b in (tmp_vol.txt) do ..\mvl\vollock /l %%b:
-REM	for /f "usebackq tokens=*"  %%b in (tmp_vol.txt) do bsrcon /df %%b
 REM	del tmp_vol.txt
 REM	bsradm down %%a
 REM	timeout /t 3 /NOBREAK > nul

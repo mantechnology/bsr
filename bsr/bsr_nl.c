@@ -24,6 +24,7 @@
 #define pr_fmt(fmt)	KBUILD_MODNAME ": " fmt
 
 #include "bsr_int.h"
+#include "../bsr-headers/bsr_handler.h"
 #include "../bsr-headers/bsr.h"
 #include "../bsr-headers/bsr_protocol.h"
 #include "bsr_req.h"
@@ -101,14 +102,11 @@ int bsr_adm_suspend_io(struct sk_buff *skb, struct genl_info *info);
 int bsr_adm_resume_io(struct sk_buff *skb, struct genl_info *info);
 int bsr_adm_outdate(struct sk_buff *skb, struct genl_info *info);
 int bsr_adm_resource_opts(struct sk_buff *skb, struct genl_info *info);
-// BSR-1392
 int bsr_adm_apply_persist_role(struct sk_buff *skb, struct genl_info *info);
-// BSR-718
 int bsr_adm_node_opts(struct sk_buff *skb, struct genl_info *info);
 int bsr_adm_get_status(struct sk_buff *skb, struct genl_info *info);
 int bsr_adm_get_timeout_type(struct sk_buff *skb, struct genl_info *info);
 int bsr_adm_forget_peer(struct sk_buff *skb, struct genl_info *info);
-// BSR-1552
 #ifdef _LIN
 int bsr_adm_minor_mount_path(struct sk_buff *skb, struct genl_info *info);
 #endif
@@ -250,7 +248,6 @@ static struct bsr_path *first_path(struct bsr_connection *connection)
 #define BSR_ADM_NEED_PEER_NODE    (1 << 4)
 #define BSR_ADM_IGNORE_VERSION    (1 << 5)
 
-// BSR-1192
 int netlink_work_thread_cnt = 0;
 
 #ifdef _WIN
@@ -306,7 +303,6 @@ static void log_for_netlink_cli_done(const u8 cmd)
 static int bsr_adm_prepare(struct bsr_config_context *adm_ctx,
 	struct sk_buff *skb, struct genl_info *info, unsigned flags)
 {
-	// BSR-1360
 #ifdef COMPAT_HAVE_GENL_INFO_USERHDR
 	struct bsr_genlmsghdr *d_in = (struct bsr_genlmsghdr *)genl_info_userhdr(info);
 #else
@@ -319,7 +315,6 @@ static int bsr_adm_prepare(struct bsr_config_context *adm_ctx,
 
 	memset(adm_ctx, 0, sizeof(*adm_ctx));
 #ifdef _LIN
-	// BSR-1192
 	log_for_netlink_cli_recv(cmd);
 
 	/*
@@ -433,7 +428,7 @@ static int bsr_adm_prepare(struct bsr_config_context *adm_ctx,
 			goto finish;
 		}
 
-		// BSR-939 fix avoid potential NULL pointer dereferences
+		// fix avoid potential NULL pointer dereferences
 		// adm_ctx->resource can be NULL.
 		if (adm_ctx->resource) {
 			adm_ctx->connection = bsr_get_connection_by_node_id(adm_ctx->resource, adm_ctx->peer_node_id);
@@ -520,7 +515,6 @@ fail:
 	nlmsg_free(adm_ctx->reply_skb);
 	adm_ctx->reply_skb = NULL;
 
-	// BSR-1192
 #ifdef _LIN
 	log_for_netlink_cli_done(cmd);
 #endif
@@ -573,13 +567,12 @@ static int bsr_adm_finish(struct bsr_config_context *adm_ctx, struct genl_info *
 		adm_ctx->reply_dh->ret_code = retcode;
 		bsr_adm_send_reply(adm_ctx->reply_skb, info);
 #ifdef _WIN
-		// DW-211 fix memory leak
+		// fix memory leak
 		nlmsg_free(adm_ctx->reply_skb);
 #endif
 		adm_ctx->reply_skb = NULL;
 		ret = 0;
 	}
-	// BSR-1192
 #ifdef _LIN
 	log_for_netlink_cli_done(info->genlhdr->cmd);
 #endif
@@ -768,16 +761,16 @@ static char **make_envp(struct env *env)
 int bsr_khelper(struct bsr_resource *resource, struct bsr_device *device, struct bsr_connection *connection, char *cmd)
 {
 	char *argv[] = {usermode_helper, cmd, NULL, NULL };
+	char query_cmd[80];
 	struct bsr_peer_device *peer_device = NULL;
 	struct env env = { .size = PAGE_SIZE };
 	char **envp;
 	int ret;
 
-	// BSR-626 skip if handler_use is disable
+	// skip if handler_use is disable
 	if (!atomic_read(&g_handler_use))
 		return 0;
 
-	// BSR-1438
 	if (!resource)
 		resource = device ? device->resource : connection->resource;
 	argv[2] = resource->name;
@@ -887,16 +880,36 @@ int bsr_khelper(struct bsr_resource *resource, struct bsr_device *device, struct
 		peer_device = conn_peer_device(connection, device->vnr);
 
 #ifdef _WIN
+	/* Serialize the registration query and the actual invocation together. */
+	mutex_lock(&handler_mutex);
+#endif
+	/* inspect the current configuration before emitting events.
+	 * Only an explicit unregistered result skips execution. Old utilities,
+	 * invalid configuration and query failures retain the existing path. */
+	if (strlen(cmd) < sizeof(query_cmd) - (sizeof(BSR_HANDLER_QUERY_PREFIX) - 1)) {
+		memcpy(query_cmd, BSR_HANDLER_QUERY_PREFIX, sizeof(BSR_HANDLER_QUERY_PREFIX) - 1);
+		strcpy(query_cmd + sizeof(BSR_HANDLER_QUERY_PREFIX) - 1, cmd);
+		argv[1] = query_cmd;
+		ret = call_usermodehelper(usermode_helper, argv, envp, UMH_WAIT_PROC);
+		argv[1] = cmd;
+#ifdef _WIN
+		if (ret == BSR_HANDLER_UNREGISTERED) {
+			mutex_unlock(&handler_mutex);
+#else
+		if (ret == (BSR_HANDLER_UNREGISTERED << 8)) {
+#endif
+			ret = 0;
+			goto out_helper;
+		}
+	}
+
+#ifdef _WIN
 	magic_printk(83, BSR_LC_ETC, KERN_INFO_NUM, "helper command: %s %s", usermode_helper, cmd);
 #elif _LIN
 	magic_printk(84, BSR_LC_ETC, KERN_INFO, "helper command: %s %s", usermode_helper, cmd);
 #endif
 	notify_helper(NOTIFY_CALL, resource, device, connection, cmd, 0);
 
-#ifdef _WIN
-	// BSR-822 fix to serializes handler operations
-	mutex_lock(&handler_mutex);
-#endif
 	ret = call_usermodehelper(usermode_helper, argv, envp, UMH_WAIT_PROC);
 #ifdef _WIN
 	mutex_unlock(&handler_mutex);
@@ -915,6 +928,7 @@ int bsr_khelper(struct bsr_resource *resource, struct bsr_device *device, struct
 #endif
 	notify_helper(NOTIFY_RESPONSE, resource, device, connection, cmd, ret);
 
+out_helper:
 	if (current == resource->worker.task)
 		clear_bit(CALLBACK_PENDING, &resource->flags);
 
@@ -1013,7 +1027,6 @@ bool conn_try_outdate_peer(struct bsr_connection *connection)
 
 	r = bsr_khelper(NULL, NULL, connection, "fence-peer");
 
-	// DW-798, BSR-399
 #ifdef _WIN
 	r = r & 0xff;
 #else // _LIN
@@ -1155,7 +1168,7 @@ static bool barrier_pending(struct bsr_resource *resource)
 	return rv;
 }
 
-// BSR-988 check whether there is resync reply data waiting for send in the send buffer.
+// check whether there is resync reply data waiting for send in the send buffer.
 static bool resync_reply_data_pending(struct bsr_resource *resource)
 {
 	struct bsr_connection *connection;
@@ -1166,7 +1179,7 @@ static bool resync_reply_data_pending(struct bsr_resource *resource)
 	rcu_read_lock();
 	for_each_connection_rcu(connection, resource) {
 		idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
-			// BSR-988 check whether the sned buffer has resync reply data only when it is congested.
+			// check whether the sned buffer has resync reply data only when it is congested.
 			if (peer_device->repl_state[NOW] == L_AHEAD) {
 				rs_in_flight = atomic_read64(&connection->rs_in_flight);
 				if (rs_in_flight) {
@@ -1182,7 +1195,7 @@ static bool resync_reply_data_pending(struct bsr_resource *resource)
 	return rv;
 }
 
-// DW-1103 down from kernel with timeout
+// down from kernel with timeout
 static bool wait_for_peer_disk_updates_timeout(struct bsr_resource *resource)
 {
 	struct bsr_peer_device *peer_device;
@@ -1237,7 +1250,7 @@ retry:
 
 		rcu_read_lock();
 		for_each_connection_rcu(connection, resource) {
-			// BSR-1393 The target-only setup node can only be promoted when the connection status with all nodes is standalone.
+			// The target-only setup node can only be promoted when the connection status with all nodes is standalone.
 			if (resource->node_opts.target_only &&
 				connection->cstate[NOW] != C_STANDALONE) {
 				rv = SS_TARGET_ONLY;
@@ -1256,7 +1269,7 @@ retry:
 			for_each_connection_ref(connection, im, resource)
 				bsr_flush_workqueue(resource, &connection->sender_work);
 		}
-		// DW-1626 A long wait occurs when the barrier is delayed. Wait 10 seconds.
+		// A long wait occurs when the barrier is delayed. Wait 10 seconds.
 		wait_event_timeout_ex(resource->barrier_wait, !barrier_pending(resource), timeout, timeout);
 
 		if (!timeout){
@@ -1265,7 +1278,6 @@ retry:
 			goto out;
 		}
 
-		// BSR-988
 		wait_event_timeout_ex(resource->resync_reply_wait, !resync_reply_data_pending(resource), timeout, timeout);
 		if (!timeout){
 			bsr_warn(92, BSR_LC_GENL, NO_OBJECT, "Failed to set secondary role due to resync reply data pending timeout(10s).\n");
@@ -1275,7 +1287,7 @@ retry:
 
 		/* After waiting for pending barriers, we got any possible NEG_ACKs,
 			and see them in wait_for_peer_disk_updates() */
-		// DW-1460 fixup infinate wait when network connection is disconnected.
+		// fixup infinate wait when network connection is disconnected.
 		wait_for_peer_disk_updates_timeout(resource);
 
 		/* In case switching from R_PRIMARY to R_SECONDARY works
@@ -1298,7 +1310,6 @@ retry:
 			bsr_kfree((void*)err_str);
 			err_str = NULL;
 		}
-		// DW-1605
 		stable_state_change(rv, resource,
 			change_role(resource, role, flags, with_force, &err_str));
 
@@ -1322,7 +1333,7 @@ retry:
 		}
 
 		if (rv == SS_NO_UP_TO_DATE_DISK && force && !with_force) {
-			// DW-647 volume size comparison before initial sync
+			// volume size comparison before initial sync
 			u64 im;
 			idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 				struct bsr_peer_device *peer_device;
@@ -1333,7 +1344,7 @@ retry:
 #else // _LIN
 					unsigned long long l_size = bsr_get_max_capacity(device->ldev) << 9; // volume size in bytes
 #endif
-					// DW-1323 abort initial full sync when target disk is smaller than source
+					// abort initial full sync when target disk is smaller than source
 					// If p_size is nonzero, it was connected with the peer.
 					if ((bsr_current_uuid(device) == UUID_JUST_CREATED) && 
 						(p_size != 0) && 
@@ -1438,7 +1449,6 @@ retry:
 
 	if (role == R_SECONDARY) {
 		idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
-			// BSR-1191
 			struct bsr_peer_device *peer_device;
 			for_each_peer_device(peer_device, device) {
 				ULONG_PTR bm_total = bsr_bm_total_weight(peer_device);
@@ -1447,18 +1457,17 @@ retry:
 
 			if (get_ldev(device)) {
 				device->ldev->md.current_uuid &= ~UUID_PRIMARY;
-				// BSR-783 on demotion, notify gi-uuid after clearing UUID_PRIMARY
+				// on demotion, notify gi-uuid after clearing UUID_PRIMARY
 				bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_UUID);
 				if (test_bit(__NEW_CUR_UUID, &device->flags)) {
 					bsr_info(30, BSR_LC_UUID, device, "clear the UUID creation schedule flag due to secondary settings");
 				}
-				// DW-1985 remove NEW_CUR_UUID, __NEW_CUR_UUID when role is secondary.
+				// remove NEW_CUR_UUID, __NEW_CUR_UUID when role is secondary.
 				clear_bit(__NEW_CUR_UUID, &device->flags);
 				if (test_bit(NEW_CUR_UUID, &device->flags)) {
 					bsr_info(31, BSR_LC_UUID, device, "clear the UUID creation flag due to secondary settings");
 				}
 				clear_bit(NEW_CUR_UUID, &device->flags);
-				// BSR-904
 #ifdef _LIN
 				clear_bit(UUID_WERE_INITIAL_BEFORE_PROMOTION, &device->flags);
 #endif
@@ -1474,7 +1483,6 @@ retry:
 		for_each_connection_rcu(connection, resource) {
 			struct bsr_peer_device *peer_device;
 			clear_bit(CONN_DISCARD_MY_DATA, &connection->flags);
-			// BSR-1155
 			idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) 
 				clear_bit(DISCARD_MY_DATA, &peer_device->flags);
 		}
@@ -1482,7 +1490,7 @@ retry:
 
 
 		idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
-			// DW-1609 It has been modified to function similar to 8.4.x for younger primary 
+			// It has been modified to function similar to 8.4.x for younger primary
 			struct bsr_peer_device *peer_device;
 			u64 im;
 			bool younger_primary = false; // Add a younger_primary variable to create a new UUID if the condition is met.
@@ -1497,7 +1505,6 @@ retry:
 					if (younger_primary == false){
 						younger_primary = true; 
 
-						// DW-1850
 						//If for_each_peer_device_ref exits to break, 
 						//the reference count should be decremented.
 						kref_put(&peer_device->connection->kref, bsr_destroy_connection);
@@ -1506,7 +1513,6 @@ retry:
 					}
 				}
 
-				// BSR-1354 
 				if ((peer_device->disk_state[NOW] != D_UP_TO_DATE) || 
 					(peer_device->connection->cstate[NOW] != C_CONNECTED)) {
 					all_peer_uptodate = false;
@@ -1514,9 +1520,7 @@ retry:
 			} 
 
 			if (forced) {
-				// BSR-904
 #ifdef _LIN
-				// BSR-1549
 				if (!full_sync && 
 					UUID_JUST_CREATED == device->ldev->md.current_uuid) {
 					set_bit(UUID_WERE_INITIAL_BEFORE_PROMOTION, &device->flags);
@@ -1525,11 +1529,10 @@ retry:
 				bsr_uuid_new_current(device, true, false, true, __FUNCTION__);
 			}
 			else if (younger_primary) 
-				// BSR-967
-				// BSR-433 set UUID_FLAG_NEW_DATAGEN when sending new current UUID
+				// set UUID_FLAG_NEW_DATAGEN when sending new current UUID
 				bsr_uuid_new_current(device, false, true, true, __FUNCTION__);
 			else {
-				// BSR-1354 if all nodes are connected and the disk state is uptodate, do not set NEW_CUR_UUID flag.
+				// if all nodes are connected and the disk state is uptodate, do not set NEW_CUR_UUID flag.
 				if (all_peer_uptodate) {
 					bsr_info(41, BSR_LC_UUID, device, "all nodes are connected and up to date");
 				} else {
@@ -1538,11 +1541,11 @@ retry:
 				}
 			}
 
-			// DW-1154 set UUID_PRIMARY when promote a resource to primary role.
+			// set UUID_PRIMARY when promote a resource to primary role.
 			if (get_ldev(device)) {
 				device->ldev->md.current_uuid |= UUID_PRIMARY;
 				
-				// BSR-783 on promotion, notify gi-uuid after setting UUID_PRIMARY
+				// on promotion, notify gi-uuid after setting UUID_PRIMARY
 				// skip forced/younger_primary because bsr_uuid_new_current() already notifies
 				if (!forced && !younger_primary)
 					bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_UUID);
@@ -1571,7 +1574,7 @@ retry:
 	}
 
 	idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
-		// DW-1154 After changing role, writes the meta data.
+		// After changing role, writes the meta data.
 		bsr_md_sync(device);
 		set_disk_ro(device->vdisk, role == R_SECONDARY);
 		if (!resource->res_opts.auto_promote && role == R_PRIMARY)
@@ -1597,12 +1600,11 @@ static const char *from_attrs_err_to_txt(int err)
 		"invalid attribute value";
 }
 
-// BSR-1064
 static bool wait_until_vol_ctl_mutex_is_used(struct bsr_resource *resource)
 {
 	int try_val = 0, max_tries = 30;
 	
-	// BSR-1064 wait up to 3 seconds for bsr_worker() to use vol_ctl_tx.
+	// wait up to 3 seconds for bsr_worker() to use vol_ctl_tx.
 	while (try_val++ < max_tries) {
 		if (atomic_read(&resource->will_be_used_vol_ctl_mutex) > 0)
 			msleep(100);
@@ -1610,7 +1612,7 @@ static bool wait_until_vol_ctl_mutex_is_used(struct bsr_resource *resource)
 			break;
 	}
 	
-	// BSR-1064 wait for 3 seconds and return an error if using vol_ctl_tx is not complete.
+	// wait for 3 seconds and return an error if using vol_ctl_tx is not complete.
 	if (try_val > max_tries) {
 		return false;
 	}
@@ -1644,11 +1646,10 @@ int bsr_adm_apply_persist_role(struct sk_buff *skb, struct genl_info *info)
 	mutex_lock(&resource->adm_mutex);
 	mutex_lock(&resource->vol_ctl_mutex);
 
-	// BSR-1589 process only when persist_role is set and current role is secondary
+	// process only when persist_role is set and current role is secondary
 	if (resource->res_opts.persist_role && (resource->role[NOW] == R_SECONDARY)) {
 		idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 			if (bsr_md_test_flag(device, MDF_WAS_PRIMARY)) {
-				// BSR-1411
 				if (resource->node_opts.target_only) {
 					bsr_md_clear_flag(device, MDF_WAS_PRIMARY);
 					bsr_md_sync(device);
@@ -1658,13 +1659,11 @@ int bsr_adm_apply_persist_role(struct sk_buff *skb, struct genl_info *info)
 		}
 
 		if (promote) {
-			// BSR-1411
 			if (resource->node_opts.target_only) {
 				bsr_info(93, BSR_LC_ETC, resource, "The target-only is set and will not be promoted.");
 				goto fail;
 			}
 
-			// BSR-1438
 			if (!no_handler)
 				r = bsr_khelper(resource, NULL, NULL, "before-promote");
 			else
@@ -1697,14 +1696,12 @@ int bsr_adm_apply_persist_role(struct sk_buff *skb, struct genl_info *info)
 				set_bit(EXPLICIT_PRIMARY, &resource->flags);
 #ifdef _WIN
 				resource->bPreSecondaryLock = FALSE;
-				// BSR-1463
 				idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 					PVOLUME_EXTENSION pvext = get_targetdev_by_minor(device->minor, FALSE);
 					if (pvext)
 						SetBsrlockIoBlock(pvext, FALSE);
 				}
 #endif
-				// BSR-1438
 				if (!no_handler)
 					bsr_khelper(resource, NULL, NULL, "after-promote");
 
@@ -1754,7 +1751,6 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 
 	resource = adm_ctx.resource;
 	mutex_lock(&resource->adm_mutex);
-	// BSR-1064
 	if (!wait_until_vol_ctl_mutex_is_used(resource)) {
 		mutex_unlock(&resource->adm_mutex);
 		retcode = (enum bsr_state_rv) ERR_VOL_LOCK_ACQUISITION_TIMEOUT;
@@ -1762,7 +1758,7 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 		goto out;
 	}
 
-	// DW-1317 acquire volume control mutex, not to conflict to (dis)mount volume.
+	// acquire volume control mutex, not to conflict to (dis)mount volume.
 	mutex_lock(&resource->vol_ctl_mutex);
 
 	if(((resource->role[NOW] == R_PRIMARY) && (info->genlhdr->cmd != BSR_ADM_PRIMARY)) ||
@@ -1771,7 +1767,6 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 
 	if (info->genlhdr->cmd == BSR_ADM_PRIMARY) {
 		if (changed && !parms.no_role_handler) {
- 			// BSR-1438		
 			r = bsr_khelper(resource, NULL, NULL, "before-promote");
 #ifdef _WIN
 			r = r & 0xff;
@@ -1789,7 +1784,7 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 			}
 		}
 
-		// DW-839 not support diskless Primary
+		// not support diskless Primary
 		idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 			if (D_DISKLESS == device->disk_state[NOW]) {
 				retcode = SS_IS_DISKLESS;
@@ -1803,22 +1798,19 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 #ifdef _WIN
 			resource->bPreSecondaryLock = FALSE;
 #endif
-			// BSR-1463 unblock I/O block on promotion and set persist role
+			// unblock I/O block on promotion and set persist role
 			idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 #ifdef _WIN
 				PVOLUME_EXTENSION pvext = get_targetdev_by_minor(device->minor, FALSE);
 				if (pvext)
 					SetBsrlockIoBlock(pvext, FALSE);
 #endif
-				// BSR-1411
 				if (!resource->node_opts.target_only) {
-					// BSR-1392
 					bsr_md_set_flag(device, MDF_WAS_PRIMARY);
 					bsr_md_sync(device);
 				}
 			}
 			if (changed && !parms.no_role_handler) {
-				// BSR-1438
 				bsr_khelper(resource, NULL, NULL, "after-promote");
 
 			}
@@ -1830,7 +1822,6 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 	}
 	else {
 		if (changed && !parms.no_role_handler) {
-			// BSR-1438		
 			r = bsr_khelper(resource, NULL, NULL, "before-demote");
 #ifdef _WIN
 			r = r & 0xff;
@@ -1851,7 +1842,6 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 #ifdef _WIN_MULTI_VOLUME        
 		retcode = SS_SUCCESS;
 
-		// DW-1327 
 		idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 			PVOLUME_EXTENSION pvext = get_targetdev_by_minor(device->minor, FALSE);
 			if (pvext)
@@ -1893,7 +1883,7 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 			FsctlUnlockVolume(device->minor);
 		}
 
-		// DW-2107 remove from block target if setting from primary to secondary fails
+		// remove from block target if setting from primary to secondary fails
 		if (retcode != SS_SUCCESS && resource->role[NOW] == R_PRIMARY) {
 			idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr)
 			{
@@ -1936,19 +1926,16 @@ int bsr_adm_set_role(struct sk_buff *skb, struct genl_info *info)
 #endif
 		if (retcode >= SS_SUCCESS) {
 			clear_bit(EXPLICIT_PRIMARY, &resource->flags);
-			// BSR-1392
 			idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr) {
 				bsr_md_clear_flag(device, MDF_WAS_PRIMARY);
 				bsr_md_sync(device);
 			}
 			if (changed && !parms.no_role_handler) {
-				// BSR-1438
 				bsr_khelper(resource, NULL, NULL, "after-demote");
 			}
 		}
 	}
 fail:
-	// DW-1317
 	mutex_unlock(&resource->vol_ctl_mutex);
 	mutex_unlock(&resource->adm_mutex);
 out:
@@ -2016,7 +2003,6 @@ void bsr_md_set_sector_offsets(struct bsr_device *device,
 	default:
 		/* v07 style fixed size indexed meta data */
 		/* FIXME we should drop support for this! */
-		// DW-1335
 		bdev->md.md_size_sect = (256 << 20 >> 9);
 
 		bdev->md.al_offset = (4096 >> 9);
@@ -2024,7 +2010,7 @@ void bsr_md_set_sector_offsets(struct bsr_device *device,
 		break;
 	case BSR_MD_INDEX_FLEX_EXT:
 		/* just occupy the full device; unit: sectors */
-#ifdef _WIN // DW-1607
+#ifdef _WIN
 		bdev->md.md_size_sect = (u32)bsr_get_md_capacity(bdev->md_bdev);
 #else // _LIN
 		bdev->md.md_size_sect = bsr_get_capacity(bdev->md_bdev);
@@ -2296,7 +2282,7 @@ bsr_determine_dev_size(struct bsr_device *device, sector_t peer_current_size,
 		bsr_md_write(device, buffer);
 
 		for_each_peer_device(peer_device, device) {
-			// BSR-676 notify flag
+			// notify flag
 			bsr_queue_notify_update_gi(NULL, peer_device, BSR_GI_NOTI_PEER_DEVICE_FLAG);
 		}
 
@@ -2370,7 +2356,6 @@ static bool get_max_agreeable_size(struct bsr_device *device, uint64_t *max, uin
 			 * repl_state may still be L_OFF;
 			 * double check on cstate ... */
 			if ((peer_device->repl_state[NOW] >= L_ESTABLISHED || peer_device->connection->cstate[NOW] >= C_CONNECTED)
-				// DW-1799
 				&& test_bit(INITIAL_SIZE_RECEIVED, &peer_device->flags)) {
 				/* If we still can see it, consider its last
 				 * known size, even if it may have meanwhile
@@ -2380,11 +2365,11 @@ static bool get_max_agreeable_size(struct bsr_device *device, uint64_t *max, uin
 				 * "assume_peer_has_space".  */
 
 				if ((bsr_current_uuid(device) == UUID_JUST_CREATED) && peer_device->c_size) {
-					// DW-1337 peer has already been agreed and has smaller current size. this node needs to also accept already agreed size.
-					// DW-1469 only for initial sync
+					// peer has already been agreed and has smaller current size. this node needs to also accept already agreed size.
+					// only for initial sync
 					*max = min_not_zero(*max, peer_device->c_size);
 				} else {
-					// DW-2152 if the size of the connected nodes is 0, set the minimum size.
+					// if the size of the connected nodes is 0, set the minimum size.
 					if (peer_device->max_size == 0)
 						*max = min_not_zero(*max, min);
 					else
@@ -2440,7 +2425,7 @@ bsr_new_dev_size(struct bsr_device *device,
 		return resource->twopc_resize.new_size;
 
 	m_size = bsr_get_max_capacity(device->ldev);
-	// DW-2152 the minimum value is the last agreed size.
+	// the minimum value is the last agreed size.
 	all_known_connected = get_max_agreeable_size(device, &p_size, la_size);
 
 	if (all_known_connected) {
@@ -2661,7 +2646,6 @@ static void fixup_discard_if_not_supported(struct bsr_device *device, struct req
 	unsigned int discard_granularity = device->rq_queue->limits.discard_granularity >> SECTOR_SHIFT;
 
 	if (discard_granularity > max_discard) {
-		// BSR-1521
 #ifdef COMPAT_HAVE_BLK_QUEUE_HELPER
 		blk_queue_max_discard_sectors(q, 0);
 #else
@@ -2685,9 +2669,21 @@ static void fixup_write_zeroes(struct bsr_device *device, struct request_queue *
 	/* If all peers announce WZEROES support, use it.  Otherwise, rather
 	 * send explicit zeroes than rely on some discard-zeroes-data magic. */
 	if (common_connection_features(device->resource) & BSR_FF_WZEROES)
-		q->limits.max_write_zeroes_sectors = BSR_MAX_BBIO_SECTORS;
+		/* queued zeroes may need one ordinary data packet after
+		 * reconnecting to a peer without the integrity fix. */
+		q->limits.max_write_zeroes_sectors = min_t(unsigned int,
+			BSR_MAX_BBIO_SECTORS, BSR_MAX_BIO_SIZE >> 9);
 	else
 		q->limits.max_write_zeroes_sectors = 0;
+#endif
+
+#ifdef COMPAT_QUEUE_LIMITS_HAS_WZEROES_UNMAP
+	/* do not advertise FALLOC_FL_WRITE_ZEROES support.
+	 * Clear both limits after stacking and when diskless, while retaining
+	 * ordinary WRITE_ZEROES replication above.  A zero hardware limit also
+	 * prevents sysfs updates from enabling write-zeroes-with-unmap. */
+	q->limits.max_hw_wzeroes_unmap_sectors = 0;
+	q->limits.max_wzeroes_unmap_sectors = 0;
 #endif
 }
 
@@ -2769,12 +2765,16 @@ static void bsr_setup_queue_param(struct bsr_device *device, struct bsr_backing_
 	struct request_queue *b = NULL;
 	struct disk_conf *dc;
 	bool discard_zeroes_if_aligned = true;
-	// BSR-985 set the default value to disable write same 
+	// set the default value to disable write same
 	bool disable_write_same = true;
 
 	UNREFERENCED_PARAMETER(o);
 
 	if (bdev) {
+#ifdef COMPAT_QUEUE_LIMITS_HAS_WZEROES_UNMAP
+		struct queue_limits limits = q->limits;
+#endif
+
 		b = bdev->backing_bdev->bd_disk->queue;
 
 		max_hw_sectors = (unsigned int)(min(queue_max_hw_sectors(b), max_bio_size >> 9));
@@ -2784,13 +2784,21 @@ static void bsr_setup_queue_param(struct bsr_device *device, struct bsr_backing_
 		disable_write_same = dc->disable_write_same;
 		rcu_read_unlock();
 
+#ifdef COMPAT_QUEUE_LIMITS_HAS_WZEROES_UNMAP
+		/* do not publish temporary positive unmap limits that
+		 * a concurrent sysfs update could restore after the fixup. */
+		blk_set_stacking_limits(&limits);
+		limits.max_hw_wzeroes_unmap_sectors = 0;
+		limits.max_wzeroes_unmap_sectors = 0;
+		q->limits = limits;
+#else
 		blk_set_stacking_limits(&q->limits);
+#endif
 	}
 
 	blk_queue_max_hw_sectors(q, max_hw_sectors);
 	/* This is the workaround for "bio would need to, but cannot, be split" */
 #ifdef _LIN
-// BSR-1521
 #ifdef COMPAT_HAVE_BLK_QUEUE_HELPER
 	blk_queue_segment_boundary(q, PAGE_SIZE-1);
 #else 
@@ -2808,7 +2816,6 @@ static void bsr_setup_queue_param(struct bsr_device *device, struct bsr_backing_
 #elif defined(COMPAT_HAVE_BLK_QUEUE_UPDATE_READAHEAD)
 		blk_queue_update_readahead(q);
 #else
-// BSR-1521
 #ifdef COMPAT_STRUCT_GENDISK_HAS_BACKING_DEV_INFO
 	#ifdef COMPAT_STRUCT_BLOCK_DEVICE_HAS_BD_INODE
 		if(device->ldev->backing_bdev->bd_inode && 
@@ -3022,7 +3029,7 @@ int bsr_adm_disk_opts(struct sk_buff *skb, struct genl_info *info)
 
 	sanitize_disk_conf(device, new_disk_conf, device->ldev);
 
-	// BSR-1538 cannot change al_extents when resource is active
+	// cannot change al_extents when resource is active
 	if (old_disk_conf->al_extents != new_disk_conf->al_extents){
 		retcode = (enum bsr_ret_code) ERR_RES_IN_USE;
 		goto fail_unlock;		
@@ -3082,7 +3089,7 @@ int bsr_adm_disk_opts(struct sk_buff *skb, struct genl_info *info)
 
 	bsr_md_sync_if_dirty(device);
 
-	// BSR-676 notify flag
+	// notify flag
 	if ((md_flags & MDF_AL_DISABLED) != (device->ldev->md.flags & MDF_AL_DISABLED)) {
 		bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_DEVICE_FLAG);
 	}
@@ -3193,7 +3200,6 @@ struct bsr_backing_dev *nbc)
 	bsr_err(105, BSR_LC_BITMAP, peer_device, "Failed to allocate bitmap index due to not enough free bitmap slots");
 	return -ENOSPC;
 }
-// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 static struct file *open_backing_dev(
 #else
@@ -3209,13 +3215,11 @@ static struct block_device *open_backing_dev(
 #ifdef COMPAT_HAVE_BLKDEV_HANDLE
 	struct bdev_handle *handle;
 #endif
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	struct file *file;
 #endif
 	struct block_device *bdev = NULL;
 	int err = 0;
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	file = bdev_file_open_by_path(bdev_path, BLK_OPEN_READ | BLK_OPEN_WRITE, claim_ptr, NULL);
 	if (IS_ERR(file)) {
@@ -3254,7 +3258,7 @@ retry:
 	if (IS_ERR(bdev)) {
 		bsr_err(140, BSR_LC_DRIVER, device, "Failed to open(\"%s\") backing device with %ld",
 				bdev_path, PTR_ERR(bdev));
-		// BSR-1106 retry up to 3 times if the specified error occurs.
+		// retry up to 3 times if the specified error occurs.
 		if (PTR_ERR(bdev) == -EBUSY) {
 			if (retry < 3) {
 				msleep(1000);
@@ -3266,7 +3270,7 @@ retry:
 	}
 
 #ifdef _WIN
-	// DW-1109 inc ref when open it.
+	// inc ref when open it.
 	kref_get(&bdev->kref);
 #endif
 	if (!do_bd_link)
@@ -3281,7 +3285,6 @@ retry:
 #endif
 	if (err) {
 
-		// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 		fput(file);
 		bsr_err(141, BSR_LC_DRIVER, device, "Failed to open(\"%s\") backing device due to bd_link_disk_holder() with %d",
@@ -3295,7 +3298,6 @@ retry:
 			bdev_path, err);
 		handle = ERR_PTR(err);
 #else
-		// BSR-1376
 #ifdef COMPAT_HAVE_BLKDEV_PUT_PARAM_HOLDER
 		blkdev_put(bdev, claim_ptr);
 #else
@@ -3307,7 +3309,7 @@ retry:
 #endif
 #endif
 	}
-#if 0 // DW-1510 The bd_contains value is not appropriate when the device size is updated. Return bdev.
+#if 0 // The bd_contains value is not appropriate when the device size is updated. Return bdev.
 #ifdef _WIN
 	if (bdev->bd_contains) {
 		return bdev->bd_contains;
@@ -3315,7 +3317,6 @@ retry:
 #endif
 #endif
 
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	return file;
 #else
@@ -3332,7 +3333,6 @@ static int open_backing_devices(struct bsr_device *device,
 		struct bsr_backing_dev *nbc)
 {
 	struct block_device *bdev;
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	struct file *file;
 
@@ -3359,7 +3359,7 @@ static int open_backing_devices(struct bsr_device *device,
 #endif
 	nbc->backing_bdev = bdev;
 #ifdef _WIN
-	// DW-1277 mark that this will be using as replication volume.
+	// mark that this will be using as replication volume.
 	set_bit(VOLUME_TYPE_REPL, &bdev->bd_disk->pDeviceExtension->Flag);
 #endif
 
@@ -3371,7 +3371,6 @@ static int open_backing_devices(struct bsr_device *device,
 	 * should check it for you already; but if you don't, or
 	 * someone fooled it, we need to double check here)
 	 */
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	file = open_backing_dev(device, new_disk_conf->meta_dev,
 #else
@@ -3389,7 +3388,6 @@ static int open_backing_devices(struct bsr_device *device,
 			(new_disk_conf->meta_dev_idx != BSR_MD_INDEX_FLEX_INT &&
 			 new_disk_conf->meta_dev_idx != BSR_MD_INDEX_INTERNAL));
 
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	if (IS_ERR(file))
 		return ERR_OPEN_MD_DISK;
@@ -3408,14 +3406,13 @@ static int open_backing_devices(struct bsr_device *device,
 #endif
 	nbc->md_bdev = bdev;
 #ifdef _WIN
-	// DW-1277 mark that this will be using as meta volume.
+	// mark that this will be using as meta volume.
 	set_bit(VOLUME_TYPE_META, &bdev->bd_disk->pDeviceExtension->Flag);
 	bdev->bd_disk->private_data = nbc;		// for removing
 #endif
 	return ERR_NO;
 }
 
-		// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 static void close_backing_dev(struct bsr_device *device, struct file *file, 
 #else
@@ -3426,13 +3423,11 @@ static void close_backing_dev(struct bsr_device *device, struct bdev_handle *han
 static void close_backing_dev(struct bsr_device *device, struct block_device *bdev,
 #endif
 #endif
-	// BSR-1376
 #ifdef COMPAT_HAVE_BLKDEV_PUT_PARAM_HOLDER
 	void *holder,
 #endif
 	bool do_bd_unlink)
 {
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	struct block_device *bdev;
 	if (!file)
@@ -3459,14 +3454,12 @@ static void close_backing_dev(struct bsr_device *device, struct block_device *bd
 #endif
 	}
 
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	fput(file);
 #else
 #ifdef COMPAT_HAVE_BLKDEV_HANDLE
 	bdev_release(handle);
 #else
-// BSR-1376
 #ifdef COMPAT_HAVE_BLKDEV_PUT_PARAM_HOLDER
 	blkdev_put(bdev, holder);
 #else
@@ -3487,7 +3480,6 @@ void bsr_backing_dev_free(struct bsr_device *device, struct bsr_backing_dev *lde
 		bd->bd_disk->private_data = NULL;
 	}
 #endif
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	close_backing_dev(device, ldev->md_bdev_file,
 #else
@@ -3497,13 +3489,14 @@ void bsr_backing_dev_free(struct bsr_device *device, struct bsr_backing_dev *lde
 	close_backing_dev(device, ldev->md_bdev,
 #endif
 #endif
-// BSR-1376
 #ifdef COMPAT_HAVE_BLKDEV_PUT_PARAM_HOLDER
-		(rcu_dereference(device->ldev->disk_conf)->meta_dev_idx < 0) ? (void*)device : (void*)bsr_m_holder, 
+		(ldev->md_bdev && rcu_dereference(ldev->disk_conf)->meta_dev_idx >= 0) ? (void*)bsr_m_holder : (void*)device,
 #endif
-		ldev->md_bdev != ldev->backing_bdev);
+		/* Match the link decision even when attach validation fails. */
+		ldev->md_bdev &&
+		rcu_dereference(ldev->disk_conf)->meta_dev_idx != BSR_MD_INDEX_FLEX_INT &&
+		rcu_dereference(ldev->disk_conf)->meta_dev_idx != BSR_MD_INDEX_INTERNAL);
 
-	// BSR-1452
 #ifdef COMPAT_HAVE_BLKDEV_FILE
 	close_backing_dev(device, ldev->backing_bdev_file,
 #else
@@ -3513,7 +3506,6 @@ void bsr_backing_dev_free(struct bsr_device *device, struct bsr_backing_dev *lde
 	close_backing_dev(device, ldev->backing_bdev,
 #endif
 #endif
-		// BSR-1376
 #ifdef COMPAT_HAVE_BLKDEV_PUT_PARAM_HOLDER
 		(void*)device,
 #endif
@@ -3538,7 +3530,7 @@ BOOLEAN is_volume_previously_resynced(struct bsr_backing_dev *nbc, unsigned int 
 {
 	BOOLEAN bRet = TRUE;
 
-	// BSR-958 uuid is UUID_JUST_CREATED and sets the flag to allow write cache flush if no resync has occurred before.
+	// uuid is UUID_JUST_CREATED and sets the flag to allow write cache flush if no resync has occurred before.
 	if (nbc->md.current_uuid == UUID_JUST_CREATED) {
 		if (nbc->md.node_id == -1 || (unsigned int)nbc->md.node_id == node_id) {
 			BOOLEAN resync_already_progressed = FALSE;
@@ -3585,7 +3577,7 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 	mutex_lock(&resource->adm_mutex);
 
 #ifdef _LIN
-	// BSR-953 verify that device is valid.
+	// verify that device is valid.
 	if (adm_ctx.device) {
 		rcu_read_lock();
 		if (!minor_to_device(adm_ctx.minor)) {
@@ -3667,7 +3659,7 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 	 * to realize a "hot spare" feature (not that I'd recommend that) */
 	wait_event(device->misc_wait, !test_bit(GOING_DISKLESS, &device->flags));
 
-	// BSR-1648 if this is a primary node, we should not allow attach without force_attach, as it may cause data loss. 
+	// if this is a primary node, we should not allow attach without force_attach, as it may cause data loss.
 	// Force attach is only for the scenario where the primary node is diskless and needs to attach a new disk.
 	if (resource->role[NOW] == R_PRIMARY && !new_disk_conf->force_attach) {
 		bsr_err(99, BSR_LC_GENL, device,
@@ -3718,11 +3710,10 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 		min_md_device_sectors = (2<<10);
 	} else {
 		max_possible_sectors = BSR_MAX_SECTORS;
-		// DW-1335
 		min_md_device_sectors = (256 << 20 >> 9) * (new_disk_conf->meta_dev_idx + 1);
 	}
 
-#ifdef _WIN // DW-1607
+#ifdef _WIN
 	if (bsr_get_md_capacity(nbc->md_bdev) < min_md_device_sectors) {
 #else // _LIN
 	if (bsr_get_capacity(nbc->md_bdev) < min_md_device_sectors) {
@@ -3766,7 +3757,6 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 	/* and for other previously queued resource work */
 	bsr_flush_workqueue(resource, &resource->work);
 
-	// DW-1605
 	stable_state_change(rv, resource,
 		change_disk_state(device, D_ATTACHING, CS_VERBOSE | CS_SERIALIZE, NULL));
 
@@ -3785,11 +3775,10 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 		PVOLUME_EXTENSION pvext = get_targetdev_by_minor(dh->minor, FALSE);
 		if (pvext) {
 			NTSTATUS status = STATUS_UNSUCCESSFUL;
-			// DW-1461 set volume protection when attaching.
+			// set volume protection when attaching.
 			SetBsrlockIoBlock(pvext, resource->role[NOW] == R_PRIMARY ? FALSE : TRUE);
 #ifdef _WIN_MULTIVOL_THREAD
 			pvext->WorkThreadInfo = &resource->WorkThreadInfo;
-			// BSR-958
 			pvext->bPreviouslyResynced = is_volume_previously_resynced(nbc, resource->res_opts.node_id);
 			pvext->Active = TRUE;
 			FsctlLockVolume(dh->minor);
@@ -3806,7 +3795,6 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 #else
 			status = mvolInitializeThread(pvext, &pvext->WorkThreadInfo, mvolWorkThread);
 			if (NT_SUCCESS(status)) {
-				// BSR-958
 				pvext->bPreviouslyResynced = is_volume_previously_resynced(nbc, resource->res_opts.node_id);
 				pvext->Active = TRUE;
 				FsctlLockVolume(dh->minor);
@@ -3933,17 +3921,17 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 	spin_unlock_irq(&resource->req_lock);
 
 #ifdef _WIN
-	// DW-1376 this_bdev indicates block device of replication volume, which can be removed anytime. need to get newly created block device.
+	// this_bdev indicates block device of replication volume, which can be removed anytime. need to get newly created block device.
 	if (device->this_bdev->bd_disk->pDeviceExtension != device->ldev->backing_bdev->bd_disk->pDeviceExtension) {
-		// DW-1376 put old one.
+		// put old one.
 		blkdev_put(device->this_bdev, 0);
 
-		// DW-1376 get new one.
+		// get new one.
 		device->this_bdev = device->ldev->backing_bdev->bd_parent?device->ldev->backing_bdev->bd_parent : device->ldev->backing_bdev;
 		kref_get(&device->this_bdev->kref);
 	}
 
-	// DW-1300 set bsr device to access from volume extention
+	// set bsr device to access from volume extention
 	unsigned char oldIRQL = ExAcquireSpinLockExclusive(&device->this_bdev->bd_disk->bsr_device_ref_lock);	
 	device->this_bdev->bd_disk->bsr_device = device;
 	ExReleaseSpinLockExclusive(&device->this_bdev->bd_disk->bsr_device_ref_lock, oldIRQL);
@@ -4003,7 +3991,6 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 	else
 		clear_bit(CRASHED_PRIMARY, &device->flags);
 
-	// BSR-1482
 	if (!resource->res_opts.persist_role)
 		bsr_md_clear_flag(device, MDF_WAS_PRIMARY);
 
@@ -4013,7 +4000,7 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 		
 		set_bit(CRASHED_PRIMARY, &device->flags);
 		
-		// BSR-175 set crashed primary work pending flags
+		// set crashed primary work pending flags
 		for_each_peer_device(peer_device, device)
 			bsr_md_set_peer_flag(peer_device, MDF_CRASHED_PRIMARY_WORK_PENDING);
 
@@ -4021,7 +4008,7 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 
 	device->read_cnt = 0;
 	device->writ_cnt = 0;
-	// BSR-687 aggregate I/O throughput and latency
+	// aggregate I/O throughput and latency
 	atomic_set(&device->io_cnt[READ], 0);
 	atomic_set(&device->io_cnt[WRITE], 0);
 	atomic_set(&device->io_size[READ], 0);
@@ -4102,7 +4089,7 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 	// RCU_SPECIAL_CASE
 	ExReleaseSpinLockShared(&g_rcuLock, oldIrql_rLock1);
 
-	// BSR-1444 if the attach target volume is in a readonly state, release it.
+	// if the attach target volume is in a readonly state, release it.
 	ChangeVolumeReadonly(device->minor, false);
 #else // _LIN
 	rcu_read_unlock();
@@ -4110,7 +4097,6 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 
 	/* change_disk_state uses disk_state_from_md(device); in case D_NEGOTIATING not
 	   necessary, and falls back to a local state change */
-	// DW-1605
 	stable_state_change(rv, resource,
 		change_disk_state(device, D_NEGOTIATING, CS_VERBOSE | CS_SERIALIZE, NULL));
 
@@ -4126,7 +4112,7 @@ int bsr_adm_attach(struct sk_buff *skb, struct genl_info *info)
 
 	bsr_md_sync(device);
 
-	// BSR-676 notify GI
+	// notify GI
 	bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_UUID);
 	bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_DEVICE_FLAG);
 	for_each_peer_device(peer_device, device) {
@@ -4176,20 +4162,19 @@ static int adm_detach(struct bsr_device *device, int force, struct sk_buff *repl
 	}
 
 	bsr_suspend_io(device, READ_AND_WRITE); /* so no-one is stuck in bsr_al_begin_io */
-	// DW-1605
 	stable_state_change(retcode, device->resource,
 		change_disk_state(device, D_DETACHING,
 			CS_VERBOSE | CS_WAIT_COMPLETE | CS_SERIALIZE, &err_str));
 
 	/* D_DETACHING will transition to DISKLESS. */
 	bsr_resume_io(device);
-	// DW-1046 detour adm_detach hang
+	// detour adm_detach hang
 	// TODO: When passing the result of timeout to ret, it should be verified that there is no problem.
 	 wait_event_interruptible_timeout_ex(device->misc_wait,
 						 get_disk_state(device) != D_DETACHING,
 						 timeo, timeo);
 
-	 // BSR-925 returns an error if the detaching is not completed during the wait time.
+	 // returns an error if the detaching is not completed during the wait time.
 	if (get_disk_state(device) == D_DETACHING) {
 		bsr_info(42, BSR_LC_GENL, NO_OBJECT, "Detach complete event wait timeout. time out(%ld) disk state(%s)", 3 * HZ, bsr_disk_str(device->disk_state[NOW]));
 		retcode = (enum bsr_state_rv) ERR_INTR;;
@@ -4198,7 +4183,6 @@ static int adm_detach(struct bsr_device *device, int force, struct sk_buff *repl
 		if (retcode >= SS_SUCCESS) {
 			int res;
 
-			// BSR-439
 			/* wait for completion of bsr_ldev_destroy() */
 			wait_event_interruptible_ex(device->misc_wait, !test_bit(GOING_DISKLESS, &device->flags), res);
 			bsr_cleanup_device(device);
@@ -4242,7 +4226,7 @@ int bsr_adm_detach(struct sk_buff *skb, struct genl_info *info)
 		}
 	}
 
-	// DW-839 not support diskless Primary
+	// not support diskless Primary
 	peer_device = NULL;
 	for_each_peer_device(peer_device, adm_ctx.device) {
 		if (peer_device->repl_state[NOW] > L_OFF && adm_ctx.device->resource->role[NOW] == R_PRIMARY) {
@@ -4331,7 +4315,7 @@ _check_net_options(struct bsr_connection *connection, struct net_conf *old_net_c
 	    new_net_conf->wire_protocol != BSR_PROT_A)
 		return ERR_CONG_NOT_PROTO_A;
 
-	// DW-1436 sndbuf-size must be at least 10M 
+	// sndbuf-size must be at least 10M
 	if (new_net_conf->sndbuf_size < BSR_SNDBUF_SIZE_MIN && new_net_conf->sndbuf_size > 0){
 		return ERR_SNDBUF_SIZE_TOO_SMALL;
 	}
@@ -4484,7 +4468,7 @@ int bsr_adm_net_opts(struct sk_buff *skb, struct genl_info *info)
 
 
 #ifdef _SEND_BUF
-	// DW-1436 unable to change send buffer size dynamically
+	// unable to change send buffer size dynamically
 	if (connection->cstate[NOW] >= C_CONNECTED){
 		if (old_net_conf->sndbuf_size != new_net_conf->sndbuf_size){
 			retcode = ERR_CANT_CHANGE_SNDBUF_SIZE_WHEN_CONNECTED;
@@ -4492,10 +4476,10 @@ int bsr_adm_net_opts(struct sk_buff *skb, struct genl_info *info)
 		}
 	}
 
-	// DW-1927 If the send buffer is not NULL, the del-peer command has not been executed.
+	// If the send buffer is not NULL, the del-peer command has not been executed.
 	if (old_net_conf->sndbuf_size != new_net_conf->sndbuf_size) {
 		if (connection->ptxbab[DATA_STREAM] != NULL ||
-			// BSR-989 If the new send buffer size is different from the old send buffer size and the old send buffer size is 0, the del-peer command was not executed.
+			// If the new send buffer size is different from the old send buffer size and the old send buffer size is 0, the del-peer command was not executed.
 			old_net_conf->sndbuf_size == 0) {
 			retcode = ERR_CANT_CHANGE_SNDBUF_SIZE_WITHOUT_DEL_PEER;
 			goto fail;
@@ -4504,7 +4488,7 @@ int bsr_adm_net_opts(struct sk_buff *skb, struct genl_info *info)
 	}
 #endif
 
-	// BSR-975 do reschedule request timer if ko_count enabled
+	// do reschedule request timer if ko_count enabled
 	if (old_net_conf->ko_count == 0 && new_net_conf->ko_count != 0)
 		resched_req_timer = true;
 
@@ -4526,7 +4510,7 @@ int bsr_adm_net_opts(struct sk_buff *skb, struct genl_info *info)
 	if (retcode != ERR_NO)
 		goto fail;
 
-	// BSR-859 notify by event when peer node name changes
+	// notify by event when peer node name changes
 	if (strcmp(new_net_conf->peer_node_name, old_net_conf->peer_node_name)) {
 		mutex_lock(&notification_mutex);
 		notify_node_info(NULL, 0, adm_ctx.resource, connection, 
@@ -4577,7 +4561,6 @@ int bsr_adm_net_opts(struct sk_buff *skb, struct genl_info *info)
 
 		idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
 			bsr_send_sync_param(peer_device);
-			// BSR-975
 			if (resched_req_timer)
 				mod_timer(&peer_device->device->request_timer, jiffies + HZ);
 		}
@@ -4794,7 +4777,6 @@ static void connection_to_info(struct connection_info *info,
 {
 	info->conn_connection_state = connection->cstate[NOW];
 	info->conn_role = connection->peer_role[NOW];
-	// BSR-892
 	info->conn_last_error = connection->last_error;
 }
 
@@ -4905,7 +4887,7 @@ static int adm_new_connection(struct bsr_connection **ret_conn,
 		if (id < 0)
 			goto unlock_fail_free_connection;
 
-		// BSR-708 When attach is called and new-peer is called, notify current information of GI as an event.
+		// When attach is called and new-peer is called, notify current information of GI as an event.
 		bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_UUID);
 		bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_DEVICE_FLAG);
 		bsr_queue_notify_update_gi(NULL, peer_device, BSR_GI_NOTI_PEER_DEVICE_FLAG);
@@ -4967,7 +4949,7 @@ static int adm_new_connection(struct bsr_connection **ret_conn,
 	mutex_lock(&notification_mutex);
 	notify_connection_state(NULL, 0, connection, &connection_info, NOTIFY_CREATE | flags);
 
-	// BSR-859 notify by event when setting peer node name
+	// notify by event when setting peer node name
 	notify_node_info(NULL, 0, adm_ctx->resource, connection, 
 				connection->transport.net_conf->peer_node_name, BSR_PEER_NODE_INFO, NOTIFY_CHANGE);
 
@@ -5009,7 +4991,6 @@ unlock_fail_free_connection:
 fail_free_connection:
 	if (!list_empty(&connection->connections)) {
 		bsr_unregister_connection(connection);
-		// BSR-426
 #ifdef _LIN
 		synchronize_rcu();
 #endif
@@ -5110,7 +5091,6 @@ adm_add_path(struct bsr_config_context *adm_ctx,  struct genl_info *info)
 	memcpy(&path->my_addr, nla_data(my_addr), path->my_addr_len);
 	path->peer_addr_len = nla_len(peer_addr);
 	memcpy(&path->peer_addr, nla_data(peer_addr), path->peer_addr_len);
-	// BSR-1387
 	path->disable_ip_verify = *(__u32 *)nla_data(disable_ip_verify);
 
 	kref_init(&path->kref);
@@ -5141,16 +5121,16 @@ int bsr_adm_connect(struct sk_buff *skb, struct genl_info *info)
 	if (!adm_ctx.reply_skb)
 		return retcode;
 
-	// BSR-919 fix potential deadlock occurs when connect is executed during down
+	// fix potential deadlock occurs when connect is executed during down
 	mutex_lock(&adm_ctx.resource->adm_mutex);
 
 	connection = adm_ctx.connection;
 	cstate = connection->cstate[NOW];
 	if (cstate != C_STANDALONE) {
-#if 0	// DW-1292 skip if cstate is not StandAlone
+#if 0	// skip if cstate is not StandAlone
 		retcode = ERR_NET_CONFIGURED;
 #endif
-		// DW-1574 Returns an error message to the user in the disconnecting status
+		// Returns an error message to the user in the disconnecting status
 		// Disconnecting status will soon change the standalone status
 		if (cstate == C_DISCONNECTING) {
 			retcode = ERR_NET_CONFIGURED;
@@ -5158,7 +5138,7 @@ int bsr_adm_connect(struct sk_buff *skb, struct genl_info *info)
 		goto out;
 	}
 
-	// BSR-1393 target-only set node cannot connect to another node in the promoted state.
+	// target-only set node cannot connect to another node in the promoted state.
 	if (connection->resource->node_opts.target_only &&
 		connection->resource->role[NOW] == R_PRIMARY) {
 		retcode = ERR_PEER_TARGET_ONLY;
@@ -5212,7 +5192,6 @@ int bsr_adm_connect(struct sk_buff *skb, struct genl_info *info)
 	retcode = (enum bsr_ret_code) change_cstate_ex(connection, C_UNCONNECTED, CS_VERBOSE);
 
 out:
-	// BSR-919
 	mutex_unlock(&adm_ctx.resource->adm_mutex);
 	bsr_adm_finish(&adm_ctx, info, retcode);
 	return 0;
@@ -5252,7 +5231,7 @@ int bsr_adm_new_path(struct sk_buff *skb, struct genl_info *info)
 		return retcode;
 
 	/* remote transport endpoints need to be globaly unique */
-	// BSR-966 lock adm_mutex first when executing a command.
+	// lock adm_mutex first when executing a command.
 	mutex_lock(&adm_ctx.resource->adm_mutex);
 	mutex_lock(&resources_mutex);
 
@@ -5285,14 +5264,14 @@ adm_del_path(struct bsr_config_context *adm_ctx,  struct genl_info *info)
 	list_for_each_entry_ex(struct bsr_path, path, &transport->paths, list)
 		nr_paths++;
 
-	// BSR-1013 fix failed reconnect due to path deletion during Unconnected
+	// fix failed reconnect due to path deletion during Unconnected
 	if (nr_paths == 1 && connection->cstate[NOW] >= C_UNCONNECTED) {
 		bsr_msg_put_info(adm_ctx->reply_skb,
 				  "Can not delete last path, use disconnect first!");
 		return ERR_INVALID_REQUEST;
 	}
 
-	// BSR-762 fix BSOD due to path deletion during disconnecting
+	// fix BSOD due to path deletion during disconnecting
 	if (connection->cstate[NOW] == C_DISCONNECTING) {
 		bsr_msg_put_info(adm_ctx->reply_skb,
 				"Can not delete path during disconnecting, retry after reaching standalone state.");
@@ -5336,7 +5315,7 @@ int bsr_adm_del_path(struct sk_buff *skb, struct genl_info *info)
 		return retcode;
 
 	/* remote transport endpoints need to be globaly unique */
-	// BSR-966 lock adm_mutex first when executing a command.
+	// lock adm_mutex first when executing a command.
 	mutex_lock(&adm_ctx.resource->adm_mutex);
 	mutex_lock(&resources_mutex);
 
@@ -5363,8 +5342,7 @@ int bsr_open_count(struct bsr_resource *resource)
 
 
 static enum bsr_state_rv conn_try_disconnect(struct bsr_connection *connection, bool force,
-					      // DW-2035 no wait resync option (sync_ee)
-						  // BSR-930 
+					      // no wait resync option (sync_ee)
 					      bool no_wait_resync,
 					      struct sk_buff *reply_skb)
 {
@@ -5380,7 +5358,6 @@ static enum bsr_state_rv conn_try_disconnect(struct bsr_connection *connection, 
 #endif 
 
 repeat:
-	// DW-2035
 	if (no_wait_resync)
 		set_bit(DISCONN_NO_WAIT_RESYNC, &connection->flags);
 
@@ -5424,7 +5401,7 @@ repeat:
 
 	if (rv >= SS_SUCCESS) {
 		int timeo;
-		// DW-1574 Increase the wait time from 1 second to 3 seconds.
+		// Increase the wait time from 1 second to 3 seconds.
 		wait_event_interruptible_timeout_ex(resource->state_wait,
 						 connection->cstate[NOW] == C_STANDALONE,
 						 3*HZ, timeo);
@@ -5478,7 +5455,6 @@ static void del_connection(struct bsr_connection *connection)
 	 */
 	bsr_flush_workqueue(resource, &resource->work);
 
-	// BSR-920 
 	// fix potential deadlock when executing bsr_flush_workqueue() with conf_update lock acquired
 	mutex_lock(&resource->conf_update);
 	
@@ -5493,7 +5469,6 @@ static void del_connection(struct bsr_connection *connection)
 	synchronize_rcu();
 #endif
 
-	// BSR-920
 	mutex_unlock(&resource->conf_update);
 
 	bsr_put_connection(connection);
@@ -5524,13 +5499,13 @@ static int adm_disconnect(struct sk_buff *skb, struct genl_info *info, bool dest
 	connection = adm_ctx.connection;
 	mutex_lock(&adm_ctx.resource->adm_mutex);
 
-	// BSR-1233 del_connection() skip if C_UNREGISTERED flag is set
+	// del_connection() skip if C_UNREGISTERED flag is set
 	if (test_bit(C_UNREGISTERED, &connection->flags))
 		goto out;
 
 	rv = conn_try_disconnect(connection, parms.force_disconnect, false, adm_ctx.reply_skb);
 	if (rv >= SS_SUCCESS && destroy) {
-		// BSR-920 moved inside del_connection()
+		// moved inside del_connection()
 		// mutex_lock(&connection->resource->conf_update);
 		del_connection(connection);
 		// mutex_unlock(&connection->resource->conf_update);
@@ -5613,7 +5588,7 @@ int bsr_adm_resize(struct sk_buff *skb, struct genl_info *info)
 	if (!adm_ctx.reply_skb)
 		return retcode;
 
-	// DW-1469 disable bsr_adm_resize
+	// disable bsr_adm_resize
 	bsr_msg_put_info(adm_ctx.reply_skb, "cmd(bsr_adm_resize) error: not support.");
 	bsr_adm_finish(&adm_ctx, info, ERR_INVALID_REQUEST);
 	return 0;
@@ -5810,34 +5785,43 @@ int bsr_adm_resource_opts(struct sk_buff *skb, struct genl_info *info)
 {
 	struct bsr_config_context adm_ctx;
 	enum bsr_ret_code retcode;
-	struct res_opts res_opts;
+	struct res_opts *res_opts;
 	int err;
 
 	retcode = bsr_adm_prepare(&adm_ctx, skb, info, BSR_ADM_NEED_RESOURCE);
 	if (!adm_ctx.reply_skb)
 		return retcode;
 
-	res_opts = adm_ctx.resource->res_opts;
-	if (should_set_defaults(info))
-		set_res_opts_defaults(&res_opts);
-
-	err = res_opts_from_attrs_for_change(&res_opts, info);
-	if (err && err != -ENOMSG) {
-		retcode = ERR_MANDATORY_TAG;
-		bsr_msg_put_info(adm_ctx.reply_skb, from_attrs_err_to_txt(err));
-		goto fail;
+	/* Userdata must not grow the kernel stack frame. */
+	res_opts = bsr_kzalloc(sizeof(*res_opts), GFP_KERNEL, 'U0SB');
+	if (!res_opts) {
+		retcode = ERR_NOMEM;
+		goto out;
 	}
 
 	mutex_lock(&adm_ctx.resource->adm_mutex);
-	err = set_resource_options(adm_ctx.resource, &res_opts);
+	*res_opts = adm_ctx.resource->res_opts;
+	if (should_set_defaults(info))
+		set_res_opts_defaults(res_opts);
+
+	err = res_opts_from_attrs_for_change(res_opts, info);
+	if (err && err != -ENOMSG) {
+		retcode = ERR_MANDATORY_TAG;
+		bsr_msg_put_info(adm_ctx.reply_skb, from_attrs_err_to_txt(err));
+		goto unlock;
+	}
+
+	err = set_resource_options(adm_ctx.resource, res_opts);
 	if (err) {
 		retcode = ERR_INVALID_REQUEST;
 		if (err == -ENOMEM)
 			retcode = ERR_NOMEM;
 	}
-	mutex_unlock(&adm_ctx.resource->adm_mutex);
 
-fail:
+unlock:
+	mutex_unlock(&adm_ctx.resource->adm_mutex);
+	bsr_kfree(res_opts);
+out:
 	bsr_adm_finish(&adm_ctx, info, retcode);
 	return 0;
 }
@@ -5874,7 +5858,7 @@ int bsr_adm_node_opts(struct sk_buff *skb, struct genl_info *info)
 
 	mutex_lock(&adm_ctx.resource->adm_mutex);
 
-	// BSR-859 notify by event when setting node name
+	// notify by event when setting node name
 	if (strcmp(adm_ctx.resource->node_opts.node_name, node_opts.node_name)) {
 		mutex_lock(&notification_mutex);
 		notify_node_info(NULL, 0, adm_ctx.resource, NULL, node_opts.node_name, BSR_NODE_INFO, NOTIFY_CHANGE);
@@ -5883,7 +5867,6 @@ int bsr_adm_node_opts(struct sk_buff *skb, struct genl_info *info)
 	old_target_only = adm_ctx.resource->node_opts.target_only;
 	adm_ctx.resource->node_opts = node_opts;
 
-	// BSR-1393
 	if (old_target_only != node_opts.target_only) {
 		struct bsr_connection *connection;
 		struct bsr_peer_device *peer_device;
@@ -5891,7 +5874,6 @@ int bsr_adm_node_opts(struct sk_buff *skb, struct genl_info *info)
 		int vnr;
 		u64 im;
 
-		// BSR-1411
 		if (node_opts.target_only) {
 			idr_for_each_entry_ex(struct bsr_device *, &adm_ctx.resource->devices, device, vnr) {
 				if (bsr_md_test_flag(device, MDF_WAS_PRIMARY)) {
@@ -5905,7 +5887,7 @@ int bsr_adm_node_opts(struct sk_buff *skb, struct genl_info *info)
 			idr_for_each_entry_ex(struct bsr_peer_device *, &connection->peer_devices, peer_device, vnr) {
 				bsr_send_uuids(peer_device, 0, 0, NOW);
 				if (!old_target_only) {
-					// BSR-1393 If resync when setting target-only, stop it.
+					// If resync when setting target-only, stop it.
 					if (peer_device->repl_state[NOW] == L_SYNC_SOURCE ||
 						peer_device->repl_state[NOW] == L_PAUSED_SYNC_S) {
 						unsigned long irq_flags;
@@ -5934,7 +5916,7 @@ static enum bsr_state_rv invalidate_resync(struct bsr_peer_device *peer_device, 
 	int res = 0;
 
 	bsr_flush_workqueue(resource, &peer_device->connection->sender_work);
-	// BSR-1427 check that the peer node is in a stable state.
+	// check that the peer node is in a stable state.
 	if (!bsr_inspect_resync_side(peer_device, L_SYNC_TARGET, NOW, false))
 		return SS_CW_FAILED_BY_PEER;
 
@@ -5963,7 +5945,7 @@ static enum bsr_state_rv invalidate_resync(struct bsr_peer_device *peer_device, 
 	return rv;
 }
 
-#if 0 // BSR-174 not used
+#if 0 // not used
 static enum bsr_state_rv invalidate_no_resync(struct bsr_device *device) __must_hold(local)
 {
 	struct bsr_resource *resource = device->resource;
@@ -6022,7 +6004,7 @@ int bsr_adm_invalidate(struct sk_buff *skb, struct genl_info *info)
 			if (repl_state[NOW] >= L_ESTABLISHED && !bsr_inspect_resync_side(peer_device, repl_state[NEW], NEW, false)) {
 				retcode = ERR_CODE_BASE;
 			}
-			// DW-2031 add put_ldev() due to ldev leak occurrence
+			// add put_ldev() due to ldev leak occurrence
 			put_ldev(__FUNCTION__, device);
 			goto out_no_ldev;
 		}
@@ -6048,14 +6030,14 @@ int bsr_adm_invalidate(struct sk_buff *skb, struct genl_info *info)
 		if (inv.sync_from_peer_node_id != -1) {
 			struct bsr_connection *connection =
 				bsr_connection_by_node_id(resource, inv.sync_from_peer_node_id);
-			// DW-1134 fix crash for invalid peer node id
+			// fix crash for invalid peer node id
 			if(connection == NULL) {
 				retcode = ERR_INVALID_PEER_NODE_ID;
 				bsr_msg_put_info(adm_ctx.reply_skb, from_attrs_err_to_txt(err));
 				goto out_no_resume;
 			}
 
-			// BSR-917 if it is not connected, treat it as an error.
+			// if it is not connected, treat it as an error.
 			if (connection->cstate[NOW] != C_CONNECTED) {
 				retcode = SS_NEED_CONNECTION;
 				goto out_no_resume;
@@ -6071,7 +6053,6 @@ int bsr_adm_invalidate(struct sk_buff *skb, struct genl_info *info)
 	wait_event(device->misc_wait, !atomic_read(&device->pending_bitmap_work.n));
 
 	if (sync_from_peer_device) {
-		// BSR-1393
 		if (sync_from_peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY)
 			retcode = ERR_PEER_TARGET_ONLY;
 		else
@@ -6080,13 +6061,12 @@ int bsr_adm_invalidate(struct sk_buff *skb, struct genl_info *info)
 		int retry = 3;
 		do {
 			struct bsr_connection *connection;
-			// DW-907
 			int success = 0;
 
 			for_each_connection(connection, resource) {
 				struct bsr_peer_device *peer_device;
 
-				// BSR-917 ignore if not connected.
+				// ignore if not connected.
 				if (connection->cstate[NOW] != C_CONNECTED) {
 					retcode = SS_NEED_CONNECTION;
 					continue;
@@ -6094,7 +6074,6 @@ int bsr_adm_invalidate(struct sk_buff *skb, struct genl_info *info)
 
 				peer_device = conn_peer_device(connection, device->vnr);
 
-				// BSR-1393
 				if (peer_device->uuid_flags & UUID_FLAG_TARGET_ONLY) {
 					if (!success)
 						retcode = ERR_PEER_TARGET_ONLY;
@@ -6104,22 +6083,21 @@ int bsr_adm_invalidate(struct sk_buff *skb, struct genl_info *info)
 				}
 
 				if (retcode >= SS_SUCCESS)
-				// DW-907 implicitly request to get synced to all peers, as a way of hedging first source node put out.
+				// implicitly request to get synced to all peers, as a way of hedging first source node put out.
 				{
 					success = retcode;
 				}
 			}
-			// DW-907 retcode will be success at least one succeeded peer.
+			// retcode will be success at least one succeeded peer.
 			if (success) {
 				retcode = success;
 				goto out;
 			}
 
-			// BSR-917
 			if (retcode < SS_UNKNOWN_ERROR)
 				break;
 			
-			// BSR-174 not allow invalidate when disconnected
+			// not allow invalidate when disconnected
 			//retcode = invalidate_no_resync(device);
 			
 		} while (retcode == SS_UNKNOWN_ERROR && retry--);
@@ -6135,7 +6113,7 @@ out_no_ldev:
 	return 0;
 }
 
-#if 0 // BSR-174 not used
+#if 0 // not used
 static int bsr_bmio_set_susp_al(struct bsr_device *device, struct bsr_peer_device *peer_device) __must_hold(local)
 {
 	int rv;
@@ -6186,7 +6164,6 @@ int bsr_adm_invalidate_peer(struct sk_buff *skb, struct genl_info *info)
 		goto out;
 	}
 
-	// BSR-1393
 	if (resource->node_opts.target_only) {
 		retcode = ERR_LOCAL_TARGET_ONLY;
 		put_ldev(__FUNCTION__, device);
@@ -6195,7 +6172,7 @@ int bsr_adm_invalidate_peer(struct sk_buff *skb, struct genl_info *info)
 
 	mutex_lock(&resource->adm_mutex);
 
-	// BSR-1254 verify that you are connected
+	// verify that you are connected
 	if (peer_device->connection->cstate[NOW] != C_CONNECTED) {
 		retcode = SS_NEED_CONNECTION;
 		goto out_no_resume;
@@ -6231,7 +6208,7 @@ int bsr_adm_invalidate_peer(struct sk_buff *skb, struct genl_info *info)
 	retcode = stable_change_repl_state(__FUNCTION__, peer_device, L_STARTING_SYNC_S, CS_SERIALIZE);
 
 	if (retcode < SS_SUCCESS) {
-		// BSR-174 not allow invalidate-remote when disconnected
+		// not allow invalidate-remote when disconnected
 #if 0
 		if (retcode == SS_NEED_CONNECTION && resource->role[NOW] == R_PRIMARY) {
 			/* The peer will get a resync upon connect anyways.
@@ -6334,14 +6311,13 @@ int bsr_adm_suspend_io(struct sk_buff *skb, struct genl_info *info)
 	resource = adm_ctx.device->resource;
 
 #ifdef _WIN 
-	// DW-1361 disable bsr_adm_suspend_io
+	// disable bsr_adm_suspend_io
 	bsr_err(52, BSR_LC_GENL, resource, "Failed to I/O(%d) suspend due to not supported.", info->genlhdr->cmd);
 	bsr_adm_finish(&adm_ctx, info, -ENOMSG);
 	return -ENOMSG;
 #else // _LIN
 	//TODO: support for suspend io on linux?
 	mutex_lock(&resource->adm_mutex);
-	// DW-1605
 	stable_state_change(retcode, resource,
 		change_io_susp_user(resource, true,
 			CS_VERBOSE | CS_WAIT_COMPLETE | CS_SERIALIZE));
@@ -6368,7 +6344,7 @@ int bsr_adm_resume_io(struct sk_buff *skb, struct genl_info *info)
 		return retcode;
 
 #ifdef _WIN
-	// DW-1361 disable bsr_adm_resume_io
+	// disable bsr_adm_resume_io
 	resource = adm_ctx.device->resource;
 	bsr_err(53, BSR_LC_GENL, resource, "Failed to I/O(%d) resume due to not supported.", info->genlhdr->cmd);;
 	bsr_adm_finish(&adm_ctx, info, -ENOMSG);
@@ -6421,7 +6397,6 @@ int bsr_adm_outdate(struct sk_buff *skb, struct genl_info *info)
 	if (!adm_ctx.reply_skb)
 		return retcode;
 	mutex_lock(&adm_ctx.resource->adm_mutex);
-	// DW-1605
 	stable_state_change(retcode, adm_ctx.device->resource,
 		change_disk_state(adm_ctx.device, D_OUTDATED,
 			CS_VERBOSE | CS_WAIT_COMPLETE | CS_SERIALIZE, NULL));
@@ -6465,7 +6440,7 @@ nla_put_failure:
 	return -EMSGSIZE;
 }
 
-// BSR-859 set node events context
+// set node events context
 static int nla_put_bsr_node_cfg_context(struct sk_buff *skb,
 				    struct bsr_resource *resource,
 				    struct bsr_connection *connection)
@@ -6514,6 +6489,7 @@ int bsr_adm_dump_resources(struct sk_buff *skb, struct netlink_callback *cb)
 	struct bsr_resource *resource;
 	struct resource_info resource_info;
 	struct resource_statistics resource_statistics;
+	unsigned long flags;
 	int err;
 
 	rcu_read_lock();
@@ -6552,7 +6528,7 @@ put_result:
 	dh->ret_code = ERR_NO;
 
 #ifdef _WIN
-	// BSR-421 modify deadlock of rcu_read_lock
+	// modify deadlock of rcu_read_lock
 	rcu_read_unlock();
 #endif
 	err = nla_put_bsr_cfg_context(skb, resource, NULL, NULL, NULL);
@@ -6562,17 +6538,19 @@ put_result:
 
 	if (err)
 		goto out;
+	/* Do not take adm_mutex: a running handler can query this dump. */
+	spin_lock_irqsave(&resource->res_opts_lock, flags);
 	err = res_opts_to_skb(skb, &resource->res_opts, !capable(CAP_SYS_ADMIN));
+	spin_unlock_irqrestore(&resource->res_opts_lock, flags);
 	if (err)
 		goto out;
 
-	// BSR-718
 	err = node_opts_to_skb(skb, &resource->node_opts, !capable(CAP_SYS_ADMIN));
 	if (err)
 		goto out;
 
 #ifdef _WIN
-	// BSR-421 modify deadlock of rcu_read_lock
+	// modify deadlock of rcu_read_lock
 	rcu_read_unlock();
 #endif
 	resource_to_info(&resource_info, resource);
@@ -6584,7 +6562,6 @@ put_result:
 	if (err)
 		goto out;
 	resource_statistics.res_stat_write_ordering = resource->write_ordering;
-	// DW-1925
 	resource_statistics.res_stat_req_write_cnt = atomic_read(&resource->req_write_cnt);
 	err = resource_statistics_to_skb(skb, &resource_statistics, !capable(CAP_SYS_ADMIN));
 	if (err)
@@ -6625,7 +6602,6 @@ static void device_to_statistics(struct device_statistics *s,
 		q = bdev_get_queue(device->ldev->backing_bdev);
 #ifdef _LIN
 		s->dev_lower_blocked = 
-// BSR-1095
 #ifdef COMPAT_HAVE_BDI_CONGESTED_FN
 #ifdef COMPAT_STRUCT_GENDISK_HAS_BACKING_DEV_INFO
 			bdi_congested(device->ldev->backing_bdev->bd_disk->bdi,
@@ -6651,7 +6627,7 @@ static void device_to_statistics(struct device_statistics *s,
 	s->dev_lower_pending = atomic_read(&device->local_cnt);
 	s->dev_al_suspended = test_bit(AL_SUSPENDED, &device->flags);
 	s->dev_exposed_data_uuid = device->exposed_data_uuid;
-	// DW-1945 check status of Activity-Log
+	// check status of Activity-Log
 	if (device->act_log) {
 		s->dev_al_pending_changes = device->act_log->pending_changes;
 		s->dev_al_used = device->act_log->used + atomic_read(&g_fake_al_used);
@@ -6692,11 +6668,11 @@ int bsr_adm_dump_devices(struct sk_buff *skb, struct netlink_callback *cb)
 		resource_filter = find_cfg_context_attr(cb->nlh, T_ctx_resource_name);
 		if (resource_filter) {
 			retcode = ERR_RES_NOT_KNOWN;
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 			rcu_read_unlock();
 #endif
 			resource = bsr_find_resource(nla_data(resource_filter));
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 			rcu_read_lock_w32_inner();
 #endif
 			if (!resource)
@@ -6744,7 +6720,7 @@ put_result:
 		dh->minor = device->minor;
 
 #ifdef _WIN
-		// BSR-421 modify deadlock of rcu_read_lock
+		// modify deadlock of rcu_read_lock
 		rcu_read_unlock();
 #endif
 		err = nla_put_bsr_cfg_context(skb, device->resource, NULL, device, NULL);
@@ -6769,11 +6745,11 @@ put_result:
 		err = device_info_to_skb(skb, &device_info, !capable(CAP_SYS_ADMIN));
 		if (err)
 			goto out;
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 		rcu_read_unlock();
 #endif
 		device_to_statistics(&device_statistics, device);
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 		rcu_read_lock_w32_inner();
 #endif
 		err = device_statistics_to_skb(skb, &device_statistics, !capable(CAP_SYS_ADMIN));
@@ -6809,6 +6785,9 @@ static int connection_paths_to_skb(struct sk_buff *skb, struct bsr_connection *c
 			goto nla_put_failure;
 		if (nla_put(skb, T_peer_addr, path->peer_addr_len, &path->peer_addr))
 			goto nla_put_failure;
+		// expose the applied value for each path.
+		if (nla_put_u32(skb, T_disable_ip_verify, path->disable_ip_verify))
+			goto nla_put_failure;
 	}
 	nla_nest_end(skb, tla);
 	return 0;
@@ -6837,11 +6816,11 @@ int bsr_adm_dump_connections(struct sk_buff *skb, struct netlink_callback *cb)
 		resource_filter = find_cfg_context_attr(cb->nlh, T_ctx_resource_name);
 		if (resource_filter) {
 			retcode = ERR_RES_NOT_KNOWN;
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 			rcu_read_unlock();
 #endif
 			resource = bsr_find_resource(nla_data(resource_filter));
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 			rcu_read_lock_w32_inner();
 #endif
 			if (!resource)
@@ -6932,7 +6911,7 @@ put_result:
 		struct net_conf *net_conf;
 
 #ifdef _WIN
-		// BSR-421 modify deadlock of rcu_read_lock
+		// modify deadlock of rcu_read_lock
 		rcu_read_unlock();
 #endif
 		err = nla_put_bsr_cfg_context(skb, resource, connection, NULL, NULL);
@@ -6988,7 +6967,6 @@ static void peer_device_to_statistics(struct peer_device_statistics *s,
 	s->peer_dev_out_of_sync = BM_BIT_TO_SECT(bsr_bm_total_weight(peer_device));
 	s->peer_dev_resync_failed = BM_BIT_TO_SECT(peer_device->rs_failed);
 
-	// BSR-580
 	if (is_verify_state(peer_device, NOW)) {
 		rs_left = BM_BIT_TO_SECT(peer_device->ov_left);
 		s->peer_dev_ov_left = BM_BIT_TO_SECT(peer_device->ov_left);
@@ -6997,7 +6975,7 @@ static void peer_device_to_statistics(struct peer_device_statistics *s,
 		rs_left = s->peer_dev_out_of_sync - BM_BIT_TO_SECT(peer_device->rs_failed);
 	}
 
-	// BSR-191 sync progress
+	// sync progress
 	if (rs_left) {
 		enum bsr_repl_state repl_state = peer_device->repl_state[NOW];
 		if (repl_state == L_SYNC_TARGET || repl_state == L_VERIFY_S)
@@ -7009,7 +6987,6 @@ static void peer_device_to_statistics(struct peer_device_statistics *s,
 		s->peer_dev_rs_dt_ms = jiffies_to_msecs(now - peer_device->rs_mark_time[i]);
 		s->peer_dev_rs_db_sectors = BM_BIT_TO_SECT(peer_device->rs_mark_left[i]) - rs_left;
 
-		// BSR-1125
 		s->peer_dev_disk_size = bsr_get_vdisk_capacity(peer_device->device);
 	}
 
@@ -7048,11 +7025,11 @@ int bsr_adm_dump_peer_devices(struct sk_buff *skb, struct netlink_callback *cb)
 		resource_filter = find_cfg_context_attr(cb->nlh, T_ctx_resource_name);
 		if (resource_filter) {
 			retcode = ERR_RES_NOT_KNOWN;
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 			rcu_read_unlock();
 #endif
 			resource = bsr_find_resource(nla_data(resource_filter));
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 			rcu_read_lock_w32_inner();
 #endif
 			if (!resource)
@@ -7119,11 +7096,11 @@ put_result:
 		struct peer_device_conf *peer_device_conf;
 
 		dh->minor = minor;
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 		rcu_read_unlock();
 #endif
 		err = nla_put_bsr_cfg_context(skb, device->resource, peer_device->connection, device, NULL);
-#ifdef _WIN // DW-900 to avoid the recursive lock
+#ifdef _WIN // to avoid the recursive lock
 		rcu_read_lock_w32_inner();
 #endif
 		if (err)
@@ -7200,7 +7177,6 @@ int bsr_adm_start_ov(struct sk_buff *skb, struct genl_info *info)
 	device = peer_device->device;
 
 
-	// BSR-1412
 	if (device->resource->node_opts.target_only) {
 		retcode = ERR_LOCAL_TARGET_ONLY;
 		goto out;
@@ -7251,7 +7227,6 @@ out:
 	return 0;
 }
 
-// BSR-52
 int bsr_adm_stop_ov(struct sk_buff *skb, struct genl_info *info)
 {
 	struct bsr_config_context adm_ctx;
@@ -7272,7 +7247,7 @@ int bsr_adm_stop_ov(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	mutex_lock(&adm_ctx.resource->adm_mutex);
-	// BSR-835 acquire volume control mutex, verify-stop does not run while getting bitmap
+	// acquire volume control mutex, verify-stop does not run while getting bitmap
 	mutex_lock(&adm_ctx.resource->vol_ctl_mutex);
 
 	retcode = (enum bsr_ret_code) stable_change_repl_state(__FUNCTION__, peer_device,
@@ -7363,7 +7338,7 @@ int bsr_adm_new_c_uuid(struct sk_buff *skb, struct genl_info *info)
 		}
 
 		if (updated_uuid) {
-			// BSR-676 notify uuid
+			// notify uuid
 			bsr_queue_notify_update_gi(device, NULL, BSR_GI_NOTI_UUID);
 		}
 
@@ -7426,7 +7401,7 @@ int bsr_adm_new_resource(struct sk_buff *skb, struct genl_info *info)
 	struct bsr_config_context adm_ctx;
 	struct bsr_resource *resource;
 	enum bsr_ret_code retcode;
-	struct res_opts res_opts;
+	struct res_opts *res_opts = NULL;
 	int err;
 #ifdef COMPAT_HAVE_GENL_INFO_USERHDR
 	struct bsr_genlmsghdr *dh = (struct bsr_genlmsghdr *)genl_info_userhdr(info);
@@ -7448,8 +7423,14 @@ int bsr_adm_new_resource(struct sk_buff *skb, struct genl_info *info)
 		return retcode;
 	}
 
-	set_res_opts_defaults(&res_opts);
-	err = res_opts_from_attrs(&res_opts, info);
+	/* Userdata must not grow the kernel stack frame. */
+	res_opts = bsr_kzalloc(sizeof(*res_opts), GFP_KERNEL, 'U1SB');
+	if (!res_opts) {
+		retcode = ERR_NOMEM;
+		goto out;
+	}
+	set_res_opts_defaults(res_opts);
+	err = res_opts_from_attrs(res_opts, info);
 	if (err) {
 		retcode = ERR_MANDATORY_TAG;
 		bsr_msg_put_info(adm_ctx.reply_skb, from_attrs_err_to_txt(err));
@@ -7480,12 +7461,12 @@ int bsr_adm_new_resource(struct sk_buff *skb, struct genl_info *info)
 		goto out;
 	}
 #ifdef _WIN 
-	if (res_opts.node_id >= BSR_NODE_ID_MAX) {
+	if (res_opts->node_id >= BSR_NODE_ID_MAX) {
 #else // _LIN
 	// TODO node id -1??
-	if (res_opts.node_id < 0 || res_opts.node_id >= BSR_NODE_ID_MAX) {
+	if (res_opts->node_id < 0 || res_opts->node_id >= BSR_NODE_ID_MAX) {
 #endif
-		bsr_err(56, BSR_LC_GENL, NO_OBJECT, "Failed to create new resource due to invalid node id (%d)", res_opts.node_id);
+		bsr_err(56, BSR_LC_GENL, NO_OBJECT, "Failed to create new resource due to invalid node id (%d)", res_opts->node_id);
 		retcode = ERR_INVALID_REQUEST;
 		goto out;
 	}
@@ -7500,7 +7481,7 @@ int bsr_adm_new_resource(struct sk_buff *skb, struct genl_info *info)
 #ifndef _PARALLEL_OPS
 	mutex_lock(&resources_mutex);
 #endif
-	resource = bsr_create_resource(adm_ctx.resource_name, &res_opts);
+	resource = bsr_create_resource(adm_ctx.resource_name, res_opts);
 #ifndef _PARALLEL_OPS
 	mutex_unlock(&resources_mutex);
 #endif
@@ -7544,6 +7525,7 @@ int bsr_adm_new_resource(struct sk_buff *skb, struct genl_info *info)
 	}
 
 out:
+	bsr_kfree(res_opts);
 #ifdef _PARALLEL_OPS
 	mutex_unlock(&resources_mutex);
 #endif
@@ -7556,7 +7538,7 @@ void device_to_info(struct device_info *info,
 {
 	info->dev_disk_state = device->disk_state[NOW];
 	info->is_intentional_diskless = device->device_conf.intentional_diskless;
-	// DW-1755 Pass the value for use when outputting the disk error count at the status command.
+	// Pass the value for use when outputting the disk error count at the status command.
 	info->io_error_count = atomic_read(&device->io_error_count);  
 }
 
@@ -7662,7 +7644,6 @@ static enum bsr_ret_code adm_del_minor(struct bsr_device *device)
 		stable_change_repl_state(__FUNCTION__, peer_device, L_OFF,
 					 CS_VERBOSE | CS_WAIT_COMPLETE);
 
-	// BSR-439
 	/* If the worker still has to find it to call bsr_ldev_destroy(),
 	* we must not unregister the device yet. */
 	wait_event(device->misc_wait, !test_bit(GOING_DISKLESS, &device->flags));
@@ -7776,7 +7757,6 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 
 	mutex_lock(&resource->adm_mutex);
 
-	// BSR-1064
 	if (!wait_until_vol_ctl_mutex_is_used(adm_ctx.resource)) {
 		mutex_unlock(&adm_ctx.resource->adm_mutex);
 		retcode = (enum bsr_state_rv) ERR_VOL_LOCK_ACQUISITION_TIMEOUT;
@@ -7784,10 +7764,10 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 		goto out;
 	}
 
-	// DW-1317 acquire volume control mutex, not to conflict to (dis)mount volume.
+	// acquire volume control mutex, not to conflict to (dis)mount volume.
 	mutex_lock(&adm_ctx.resource->vol_ctl_mutex);
 
-	// BSR-855 prevents abnormal termination when the down cmd is duplicated.
+	// prevents abnormal termination when the down cmd is duplicated.
 	// if the worker is not running, it is already down.
 	if (get_t_state(&resource->worker) != RUNNING) {		
 		bsr_msg_put_info(adm_ctx.reply_skb, "resource already down");
@@ -7812,7 +7792,7 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 		goto fail;
 	}
 
-	// BSR-1598 before-demote handler
+	// before-demote handler
 	if(resource->role[NOW] == R_PRIMARY) {
 		was_primary = true;
 		if (!no_handler)
@@ -7842,7 +7822,7 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 	int vnr;
 	retcode = SS_SUCCESS;
 
-	// DW-1461 set volume protection when going down. 
+	// set volume protection when going down.
 	idr_for_each_entry_ex(struct bsr_device *, &adm_ctx.resource->devices, device, vnr) {
 		PVOLUME_EXTENSION pvext = get_targetdev_by_minor(device->minor, FALSE);
 		if (pvext)
@@ -7887,7 +7867,7 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	if(retcode < SS_SUCCESS) {
-		// DW-2107 remove from block target if setting from primary to secondary fails
+		// remove from block target if setting from primary to secondary fails
 		if (resource->role[NOW] == R_PRIMARY) {
 			idr_for_each_entry_ex(struct bsr_device *, &resource->devices, device, vnr)
 			{
@@ -7942,19 +7922,17 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 		goto fail;
 	}
 #endif
-	// BSR-1598  after-demote handler
+	// after-demote handler
 	if (retcode >= SS_SUCCESS && was_primary && !no_handler)
 		bsr_khelper(resource, NULL, NULL, "after-demote");
 	for_each_connection_ref(connection, im, resource) {
-		// DW-2035
 		retcode = conn_try_disconnect(connection, false, true, adm_ctx.reply_skb);
 		if (retcode >= SS_SUCCESS) {
-			// BSR-920 moved inside del_connection()
+			// moved inside del_connection()
 			// mutex_lock(&resource->conf_update);
-			// BSR-418 vol_ctl_mutex deadlock in function SetOOSAllocatedCluster()
+			// vol_ctl_mutex deadlock in function SetOOSAllocatedCluster()
 			mutex_unlock(&adm_ctx.resource->vol_ctl_mutex);
 			del_connection(connection);
-			// BSR-418 
 			mutex_lock(&adm_ctx.resource->vol_ctl_mutex);
 
 			// mutex_unlock(&resource->conf_update);
@@ -7973,7 +7951,6 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 		kref_get(&device->kref);
 		rcu_read_unlock();
 		retcode = adm_detach(device, 0, adm_ctx.reply_skb);
-		// BSR-925
 		if (retcode < SS_SUCCESS || retcode > ERR_NO) {
 			bsr_msg_put_info(adm_ctx.reply_skb, "failed to detach");
 			kref_put(&device->kref, bsr_destroy_device);
@@ -8000,7 +7977,6 @@ int bsr_adm_down(struct sk_buff *skb, struct genl_info *info)
 	/* holding a reference to resource in adm_crx until bsr_adm_finish() */
 	mutex_unlock(&resource->conf_update);
 fail:
-	// DW-1317
 	mutex_unlock(&adm_ctx.resource->vol_ctl_mutex);
 	mutex_unlock(&resource->adm_mutex);
 out:
@@ -8067,7 +8043,6 @@ void notify_resource_state(struct sk_buff *skb,
 	     resource_info_to_skb(skb, resource_info, true)))
 		goto nla_put_failure;
 	resource_statistics.res_stat_write_ordering = resource->write_ordering;
-	// DW-1925
 	resource_statistics.res_stat_req_write_cnt = atomic_read(&resource->req_write_cnt);
 	err = resource_statistics_to_skb(skb, &resource_statistics, !capable(CAP_SYS_ADMIN));
 	if (err)
@@ -8241,7 +8216,7 @@ failed:
 		 err, seq);
 }
 
-// BSR-1125 notify sync progress
+// notify sync progress
 void bsr_broadcast_peer_device_state(struct bsr_peer_device *peer_device)
 {
 	struct peer_device_info peer_device_info;
@@ -8298,12 +8273,12 @@ void notify_io_error(struct bsr_device *device, struct bsr_io_error *io_error)
 unlock_fail:
 	mutex_unlock(&notification_mutex);
 fail:
-	// DW-1556 fix DV crash, NULL dereference
+	// fix DV crash, NULL dereference
 	if(skb)
 		nlmsg_free(skb);
 }
 
-// BSR-676 notify when UUID is changed
+// notify when UUID is changed
 void notify_gi_uuid_state(struct sk_buff *skb, unsigned int seq, struct bsr_peer_device *peer_device, enum bsr_notification_type type)
 {
 	struct bsr_updated_gi_uuid_info gi;
@@ -8367,7 +8342,7 @@ fail:
 		nlmsg_free(skb);
 }
 
-// BSR-676 notify when device mdf flag is changed.
+// notify when device mdf flag is changed.
 void notify_gi_device_mdf_flag_state(struct sk_buff *skb, unsigned int seq, struct bsr_device *device, enum bsr_notification_type type)
 {
 	struct bsr_updated_gi_device_mdf_flag_info gi;
@@ -8426,7 +8401,7 @@ fail:
 }
 
 
-// BSR-676 notify when peer_device is changed.
+// notify when peer_device is changed.
 void notify_gi_peer_device_mdf_flag_state(struct sk_buff *skb, unsigned int seq, struct bsr_peer_device *peer_device, enum bsr_notification_type type)
 {
 	struct bsr_updated_gi_peer_device_mdf_flag_info gi;
@@ -8537,7 +8512,7 @@ void notify_path(struct bsr_connection *connection, struct bsr_path *path,
 unlock_fail:
 	mutex_unlock(&notification_mutex);
 fail:
-	// DW-1556 fix DV crash, NULL dereference
+	// fix DV crash, NULL dereference
 	if(skb)
 		nlmsg_free(skb);
 	bsr_err(63, BSR_LC_GENL, resource, "Failed to notification path. error %d, event seq:%u",
@@ -8545,7 +8520,7 @@ fail:
 }
 
 
-// BSR-859 notify by event when setting node name
+// notify by event when setting node name
 void notify_node_info(struct sk_buff *skb, unsigned int seq, struct bsr_resource *resource, struct bsr_connection *connection, 
 				char * node_name, __u8 cmd, enum bsr_notification_type type)
 {
@@ -8573,7 +8548,6 @@ void notify_node_info(struct sk_buff *skb, unsigned int seq, struct bsr_resource
 	strncpy(info._nodename, node_name, sizeof(info._nodename) - 1);
 	info._nodename[sizeof(info._nodename) - 1] = '\0';
 #else // _LIN
-	// BSR-1360
 #ifdef COMPAT_HAVE_STRLCPY
 	strlcpy(info._nodename, node_name, sizeof(info._nodename));
 #else
@@ -8659,14 +8633,14 @@ void notify_helper(enum bsr_notification_type type,
 unlock_fail:
 	mutex_unlock(&notification_mutex);
 fail:
-	// DW-1556 fix DV crash, NULL dereference
+	// fix DV crash, NULL dereference
 	if(skb)
 		nlmsg_free(skb);
 	bsr_err(64, BSR_LC_GENL, resource, "Failed to notification helper. error %d, event seq:%u",
 		 err, seq);
 }
 
-// BSR-734 notify by event when split-brain occurs
+// notify by event when split-brain occurs
 void notify_split_brain(struct bsr_connection *connection, char * recover_type)
 {
 	struct bsr_split_brain_info sb_info;
@@ -8759,13 +8733,13 @@ static void free_state_changes(struct list_head *list)
 static unsigned int notifications_for_state_change(struct bsr_state_change *state_change)
 {
 	return 1 +
-		// BSR-859 added 1 for node name output
+		// added 1 for node name output
 		1 +
-		// BSR-859 added * 2 for peer node name output
+		// added * 2 for peer node name output
 		(state_change->n_connections * 2) +
-		// BSR-676 added * 2 for GI information output
+		// added * 2 for GI information output
 		(state_change->n_devices * 2) +
-		// BSR-676 added * 3 for GI information output
+		// added * 3 for GI information output
 		((state_change->n_devices * state_change->n_connections) * 3);
 }
 
@@ -8801,7 +8775,7 @@ static int get_initial_state(struct sk_buff *skb, struct netlink_callback *cb)
 
 	n--;
 
-	// BSR-859 for node events
+	// for node events
 	if (n < 1) {
 		struct bsr_resource *resource = state_change->resource->resource;
 		notify_node_info(skb, (unsigned int)seq, resource, NULL,
@@ -8820,7 +8794,7 @@ static int get_initial_state(struct sk_buff *skb, struct netlink_callback *cb)
 	}
 	n -= state_change->n_connections;
 
-	// BSR-859 for peer node events
+	// for peer node events
 	if (n < state_change->n_connections) {
 		struct bsr_connection * connection = (&state_change->connections[n])->connection;
 		char * node_name;
@@ -8843,7 +8817,6 @@ static int get_initial_state(struct sk_buff *skb, struct netlink_callback *cb)
 	n -= state_change->n_devices;
 
 	if (n < state_change->n_devices * state_change->n_connections) {
-		// BSR-676 
 		notify_gi_uuid_state(skb, (unsigned int)seq, (&state_change->peer_devices[n])->peer_device,
 			NOTIFY_EXISTS | flags);
 		goto next;
@@ -8851,7 +8824,6 @@ static int get_initial_state(struct sk_buff *skb, struct netlink_callback *cb)
 	n -= (state_change->n_devices * state_change->n_connections);
 
 	if (n < state_change->n_devices) {
-		// BSR-676 
 		notify_gi_device_mdf_flag_state(skb, (unsigned int)seq, (&state_change->devices[n])->device, 
 			NOTIFY_EXISTS | flags);
 		goto next;
@@ -8866,7 +8838,6 @@ static int get_initial_state(struct sk_buff *skb, struct netlink_callback *cb)
 	n -= (state_change->n_devices * state_change->n_connections);
 	
 	if (n < state_change->n_devices * state_change->n_connections) {
-		// BSR-676 
 		notify_gi_peer_device_mdf_flag_state(skb, (unsigned int)seq, (&state_change->peer_devices[n])->peer_device, 
 			NOTIFY_EXISTS | flags);
 		goto next;
@@ -9003,7 +8974,6 @@ out_no_adm:
 	return 0;
 
 }
-// BSR-1552
 #ifdef _LIN
 int bsr_adm_minor_mount_path(struct sk_buff *skb, struct genl_info *info)
 {	struct bsr_config_context adm_ctx;
@@ -9054,7 +9024,7 @@ out_no_adm:
 #endif 
 
 #ifdef _WIN
-// DW-1229 using global attr may cause BSOD when we receive plural netlink requests. use local attr.
+// using global attr may cause BSOD when we receive plural netlink requests. use local attr.
 int bsr_tla_parse(struct nlmsghdr *nlh, struct nlattr **attr)
 {
 	bsr_genl_family.id = nlh->nlmsg_type;

@@ -16,13 +16,11 @@ PnpLockdown = 1
 DefaultDestDir       = 12
 BSR.DriverFiles     = 12           ;%windir%\system32\drivers
 BSR.DriverFilesForDelete = 12
-;;BSR.UserFiles       = 10,bsrcon   ;%windir%\bsrcon
 
 ;;
 ;; Default install sections
 ;;
 
-; BSR-1030 
 [DefaultInstall.NTamd64]
 OptionDesc          = %ServiceDesc%
 CopyFiles           = BSR.DriverFiles
@@ -35,7 +33,6 @@ AddService          = %ServiceName%,,BSR.Service
 ;; Default uninstall sections
 ;;
 
-; BSR-1030 
 [DefaultUninstall.NTamd64]
 LegacyUninstall=1
 DelFiles            = BSR.DriverFilesForDelete
@@ -65,7 +62,7 @@ AddReg           = BSR.AddRegistry
 
 [BSR.AddRegistry]
 HKLM, System\CurrentControlSet\Control\Class\{71A27CDD-812A-11D0-BEC7-08002BE2092F}, UpperFilters, 0x00010008, bsrvflt
-; DW-2165 Add non overwritten flag(0x02) if registry value exists 
+; Add non overwritten flag(0x02) if registry value exists
 HKR,,"proc_details",0x00010003,0
 HKR,,"debug_level",0x00010003,0
 HKR,,"bypass_level",0x00010003,0
@@ -81,7 +78,6 @@ HKR,,"daemon_tcp_port",0x00010003,5679
 HKR,,"handler_use",0x00010003,0
 HKR,,"handler_timeout",0x00010003,1000
 HKR,,"handler_retry",0x00010003,0
-; BSR-1431
 HKR,,"boot_not_completed",0x00000000, "" 
 HKR,,"ver",0x00000000, "1.5"
 
@@ -99,7 +95,6 @@ bsrvflt.sys
 
 [SourceDisksFiles]
 bsrvflt.sys = 1,,
-;;bsrcon.exe = 1,,
 
 [SourceDisksNames]
 1 = %DiskId1%,,,
@@ -111,6 +106,5 @@ bsrvflt.sys = 1,,
 [Strings]
 Msft                = "bsr"
 ServiceDesc         = "bsr engine"
-;; BSR-941 rename bsrvflt service to bsrvflt
 ServiceName         = "bsrvflt"
 DiskId1             = "bsr Installation Disk"

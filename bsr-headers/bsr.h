@@ -30,12 +30,12 @@
 #define __BYTE_ORDER __LITTLE_ENDIAN
 #define __LITTLE_ENDIAN_BITFIELD
 
-// DW-1507 remove unmeaning build warnings(2008 platform) and more warnings disable.
+// remove unmeaning build warnings(2008 platform) and more warnings disable.
 #ifdef _MSC_VER
 #pragma warning (disable : 4100 4121 4127 4152 4200 4201 4204 4221 )
 #endif
 
-// BSR-238 warning disable list
+// warning disable list
 // 4100: unreferenced formal parameter
 // 4121: alignment of a member was sensitive to packing
 // 4127: conditional expression is constant
@@ -102,7 +102,6 @@ enum bsr_io_error_p {
 	EP_PASS_ON, /* FIXME should the better be named "Ignore"? */
 	EP_CALL_HELPER,
 	EP_DETACH,
-	//DW-1755
 	EP_PASSTHROUGH
 };
 
@@ -148,7 +147,6 @@ enum bsr_on_congestion {
 	OC_DISCONNECT,
 };
 
-// DW-1925
 enum bsr_on_req_write_congestion {
 	ORWC_DISCONNECT,
 	ORWC_BLOCK,
@@ -171,7 +169,7 @@ enum bsr_read_balancing {
 /* KEEP the order, do not delete or insert. Only append. */
 enum bsr_ret_code {
 	ERR_CODE_BASE		= 100,
-	// BSR-1002 rename it because it overlaps with the ERR_NO defined in Windows.
+	// rename it because it overlaps with the ERR_NO defined in Windows.
 	ERR_NO		= 101,
 	ERR_LOCAL_ADDR		= 102,
 	ERR_PEER_ADDR		= 103,
@@ -242,17 +240,12 @@ enum bsr_ret_code {
 	ERR_CANT_CHANGE_SNDBUF_SIZE_WHEN_CONNECTED = 175,
 	ERR_CANT_CHANGE_SNDBUF_SIZE_WITHOUT_DEL_PEER = 176,
 	ERR_VERIFY_NOT_RUNNING = 177,
-	// BSR-1064
 	ERR_VOL_LOCK_ACQUISITION_TIMEOUT = 178,
-	// BSR-1393
 	ERR_LOCAL_TARGET_ONLY = 179,
 	ERR_PEER_TARGET_ONLY = 180,
-	// BSR-1412
 	ERR_NODE_UNSTABLE = 181,
-	// BSR-1585
 	ERR_UNSUPPORTED_BTRFS_RAID = 182,
 	ERR_VERIFY_BTRFS_RAID = 183,
-	// BSR-1648
 	ERR_ATTACH_PRIMARY_DISKLESS = 184,
 	ERR_VERIFY_AUTO_SYNC = 185,
 	/* insert new ones above this line */
@@ -297,12 +290,11 @@ enum bsr_conn_state {
 	C_MASK = 31,
 };
 
-// BSR-892
 enum bsr_conn_error {
 	C_NO_ERROR,
 	C_SPLIT_BRAIN,
-	C_SYNC_TARGET_PRIMARY, // BSR-1140
-	C_DISCARD_MY_DATA // BSR-1155
+	C_SYNC_TARGET_PRIMARY,
+	C_DISCARD_MY_DATA
 };
 
 enum bsr_repl_state {
@@ -419,13 +411,10 @@ enum bsr_state_rv {
 	SS_WEAKLY_CONNECTED = -24,
 	SS_NO_QUORUM = -25,	
 	SS_TARGET_DISK_TOO_SMALL = -27,
-	// DW-839
 	SS_CONNECTED_DISKLESS = -28,
-	SS_LOWER_THAN_OUTDATED_PEER = -29, // DW-1340
+	SS_LOWER_THAN_OUTDATED_PEER = -29,
 	SS_BARRIER_ACK_PENDING_TIMEOUT = -30,
-	// BSR-988
 	SS_RESYNC_REPLY_DATA_PENDING_TIMEOUT = -31,
-	// BSR-1393
 	SS_TARGET_ONLY = -32,
 	SS_AFTER_LAST_ERROR = -33,    /* Keep this at bottom */
 };
@@ -439,16 +428,14 @@ enum mdf_flag {
 	MDF_CRASHED_PRIMARY =	1 << 6,
 	MDF_AL_CLEAN =		1 << 7,
 	MDF_AL_DISABLED = 1 << 8,
-	// DW-1291
 	MDF_LAST_PRIMARY = 1 << 16,
-	// DW-1843 since the io_error_count of the device structure is initialized when down, it is saved as an mdf flag to hold the value.
+	// since the io_error_count of the device structure is initialized when down, it is saved as an mdf flag to hold the value.
 	MDF_IO_ERROR = 1 << 17,				
-	// BSR-1392 it is set when the user executes the promotion command, and is clear when the demotion command is executed.
+	// it is set when the user executes the promotion command, and is clear when the demotion command is executed.
 	// and when the corresponding flag is set, it will be promoted when the command "bsrsetup apply-persist-role" is executed.
 	MDF_WAS_PRIMARY = 1 << 18,
-	// BSR-1395 when verifying data through verify, it is set if there is a mismatch area.
+	// when verifying data through verify, it is set if there is a mismatch area.
 	MDF_VERIFY_MISMATCH = 1 << 19,
-	// BSR-1743
 	MDF_UUID_ACK_LOST = 1 << 20
 };
 
@@ -458,26 +445,24 @@ enum mdf_peer_flag {
 	MDF_PEER_FENCING =		1 << 2,
 	MDF_PEER_FULL_SYNC =	1 << 3,
 	MDF_PEER_DEVICE_SEEN =	1 << 4,
-	// DW-978 Bitmap uuid is set as -1 and sent to peers when it's 0 and current uuid doesn't match.
+	// Bitmap uuid is set as -1 and sent to peers when it's 0 and current uuid doesn't match.
 	// It needs to be cleared when resync's done and gets matched current uuid.
 	// This flag indicates that above situation so that uuid will be propagated once resync is finished.
 	MDF_PEER_DIFF_CUR_UUID = 1 << 5,
 	
-	// BSR-175 need to get synced from this peer
+	// need to get synced from this peer
 	MDF_CRASHED_PRIMARY_WORK_PENDING = 1 << 6, 
 
 	MDF_NODE_EXISTS =       1 << 16, /* */
 	MDF_PEER_INIT_SYNCT_BEGIN	= 1 << 17,
-	// DW-1874
 	// when the connection is lost during synchronization and the synctarget is complete synchronizing with another node, 
 	// it is used to determine the unnecessary out of sync removal when reconnected.
 	MDF_PEER_IN_PROGRESS_SYNC 	= 1 << 18,
 
-	// DW-1843 Set the peer flag to indicate that an io-error occurred at the primary.
+	// Set the peer flag to indicate that an io-error occurred at the primary.
 	MDF_PEER_PRIMARY_IO_ERROR = 1 << 19,      
-	MDF_PEER_INCOMP_SYNC_WITH_SAME_UUID	= 1 << 20,	// DW-2088 if the source is the same UUID at the start of resync, set up the flag on the resync source node and use it to verify that the synchronization source node has changed.  
+	MDF_PEER_INCOMP_SYNC_WITH_SAME_UUID	= 1 << 20,	// if the source is the same UUID at the start of resync, set up the flag on the resync source node and use it to verify that the synchronization source node has changed.
 #ifdef _WIN
-	// BSR-1066
 	MDF_PEER_DISKLESS_OR_CRASHED_PRIMARY = 1 << 21,
 #endif
 };
@@ -521,13 +506,9 @@ enum bsr_notification_type {
 	NOTIFY_DESTROY,
 	NOTIFY_CALL,
 	NOTIFY_RESPONSE,
-	// DW-1755
 	NOTIFY_ERROR,
-	// BSR-734
 	NOTIFY_DETECT,
-	// BSR-1125
 	NOTIFY_SYNC,
-	// BSR-1470
 	NOTIFY_OOS,
 
 	NOTIFY_CONTINUES = 0x8000,
@@ -564,6 +545,9 @@ enum bsr_peer_state {
 
 #define BSR_CPU_MASK_SIZE 32
 
+/* Includes the terminating NUL; leave room in a 4 KiB netlink message. */
+#define BSR_USERDATA_SIZE 2048
+
 #define BSR_MAX_BIO_SIZE (1U << 20)
 
 #define QOU_OFF 0
@@ -571,9 +555,8 @@ enum bsr_peer_state {
 #define QOU_ALL 1025
 
 // flag bits per volume extension
-// DW-1277 volume type is marked when bsr attaches 
+// volume type is marked when bsr attaches
 
-// DW-1755
 enum {
 	VOLUME_TYPE_REPL,		// for replicating volume.
 	VOLUME_TYPE_META,		// for meta volume.
@@ -587,22 +570,20 @@ enum {
 #ifdef _WIN
 #define _WIN_MVFL
 #define _WIN_MULTI_VOLUME
-#define _WIN_NOWAIT_COMPLETION // DW-1479 Do not wait for WskCloseSocket to complete.
+#define _WIN_NOWAIT_COMPLETION // Do not wait for WskCloseSocket to complete.
 #endif
 
-#define SPLIT_REQUEST_RESYNC // DW-1845 disables the DW-1601 function. If enabled, you must set SPLIT_REQUEST_RESYNC 
+#define SPLIT_REQUEST_RESYNC // Enable SPLIT_REQUEST_RESYNC to split incoming resync requests.
 
 
-// BSR-327 common NETQUEUED_LOG
-#define NETQUEUED_LOG // DW-1521 Improve I/O response time at low bandwidth.
+// common NETQUEUED_LOG
+#define NETQUEUED_LOG // Improve I/O response time at low bandwidth.
 
-// BSR-326
 // #define _TRACE_PEER_DAGTAG		// trace peer_dagtag, last_dagtag 
 
 #ifdef _LIN
-// BSR-450 support fast-sync
+// support fast-sync
 #define _LIN_FAST_SYNC
-// BSR-458
 #define READ_BYPASS_TO_BACKING_BDEV
 #endif
 

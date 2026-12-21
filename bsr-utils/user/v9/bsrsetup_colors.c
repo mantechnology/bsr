@@ -43,12 +43,11 @@ int cstate_colors[] = {
 	[C_CONNECTED] = COLOR_NORMAL,
 };
 
-// BSR-892
 int cerror_colors[] = {
 	[C_NO_ERROR] = COLOR_NORMAL,
 	[C_SPLIT_BRAIN] = COLOR_BAD,
-	[C_SYNC_TARGET_PRIMARY] = COLOR_BAD, // BSR-1140
-	[C_DISCARD_MY_DATA] = COLOR_BAD, // BSR-1155
+	[C_SYNC_TARGET_PRIMARY] = COLOR_BAD,
+	[C_DISCARD_MY_DATA] = COLOR_BAD,
 };
 
 int repl_state_colors[] = {
@@ -58,7 +57,7 @@ int repl_state_colors[] = {
 	[L_SYNC_TARGET] = COLOR_BAD,
 	[L_VERIFY_S] = COLOR_NORMAL,
 	[L_VERIFY_T] = COLOR_NORMAL,
-	[L_PAUSED_SYNC_S] = COLOR_BAD, // DW-739
+	[L_PAUSED_SYNC_S] = COLOR_BAD,
 	[L_PAUSED_SYNC_T] = COLOR_BAD,
 	[L_AHEAD] = COLOR_NORMAL,
 	[L_BEHIND] = COLOR_TRANSITIONAL,
@@ -123,7 +122,6 @@ const char *cstate_color_stop(enum bsr_conn_state cstate)
 			  ARRAY_SIZE(cstate_colors), false, true);
 }
 
-// BSR-892
 const char *cerror_color_start(enum bsr_conn_error err)
 {
 	return color_code(err, cerror_colors,
@@ -177,13 +175,11 @@ const char *disk_state_color_stop(enum bsr_disk_state disk_state, bool local)
 			  ARRAY_SIZE(disk_state_colors), false, local);
 }
 
-// DW-1755
 const char *io_error_color_start()
 {
 	return local_color_codes[COLOR_BAD];
 }
 
-// DW-1755
 const char *io_error_color_stop()
 {
 	return stop_color_code();

@@ -1,7 +1,6 @@
 #include "./bsr_int.h"
 #include "./bsr_ring.h"
 
-// BSR-583
 void bsr_idx_ring_commit(struct bsr_idx_ring_buffer *rb, char* flags)
 {
 	*flags = IDX_DATA_COMPLETION;
@@ -58,7 +57,7 @@ bool bsr_idx_ring_acquire(struct bsr_idx_ring_buffer *rb, LONGLONG *idx)
 		disposed = atomic_read(&rb->r_idx.disposed);
 		next = acquired + 1;
 
-		// BSR-583 after an overflow occurs, it fails until more than 10% of space is left.
+		// after an overflow occurs, it fails until more than 10% of space is left.
 		if (rb->r_idx.is_overflowing == true) {
 			if (next < disposed) 
 				remaining = (next + max_count) - disposed;
@@ -76,13 +75,13 @@ bool bsr_idx_ring_acquire(struct bsr_idx_ring_buffer *rb, LONGLONG *idx)
 				break;
 			}
 			else {
-				// BSR-578 when the buffer is overflowing but there is no consumer
+				// when the buffer is overflowing but there is no consumer
 				if (!rb->r_idx.has_consumer) {
 					if (atomic_cmpxchg(&rb->r_idx.acquired, acquired, next) == acquired)
 						break;
 				}
 				else {
-					// BSR-583 occurs when consumption is slow.
+					// occurs when consumption is slow.
 					rb->r_idx.is_overflowing = true;
 					return false;
 				}
@@ -99,13 +98,13 @@ bool bsr_idx_ring_acquire(struct bsr_idx_ring_buffer *rb, LONGLONG *idx)
 					break;
 				}
 				else {
-					// BSR-578 when the buffer is overflowing but there is no consumer
+					// when the buffer is overflowing but there is no consumer
 					if (!rb->r_idx.has_consumer) {
 						if (atomic_cmpxchg(&rb->r_idx.acquired, acquired, (next % max_count)) == acquired)
 							break;
 					}
 					else {
-						// BSR-583 supply not consumed
+						// supply not consumed
 						rb->r_idx.is_overflowing = true;
 						return false;
 					}
@@ -126,11 +125,9 @@ bool bsr_idx_ring_acquire(struct bsr_idx_ring_buffer *rb, LONGLONG *idx)
 	return true;
 }
 
-// BSR-1145
 char* bsr_offset_ring_adjust(struct bsr_offset_buffer *buf, u64 new_size, char *name)
 {
 	int allocated = atomic_read(&buf->allocated);
-	// BSR-1347
 	int deallocated = atomic_read(&buf->deallocated);
 	char *buffer = NULL;
 
@@ -138,7 +135,6 @@ char* bsr_offset_ring_adjust(struct bsr_offset_buffer *buf, u64 new_size, char *
 		if (new_size == 0) {
 			buf->total_size = new_size;
 		} else {
-			// BSR-1282
 			if (!allocated && (allocated == atomic_cmpxchg(&buf->allocated, allocated, 1))) {
 #ifdef _WIN
 				buf->buf = (char *)ExAllocatePoolWithTag(NonPagedPool, (size_t)new_size, '63SB');
@@ -156,7 +152,6 @@ char* bsr_offset_ring_adjust(struct bsr_offset_buffer *buf, u64 new_size, char *
 					buf->total_size = new_size;
 					buffer = buf->buf;
 
-					// BSR-1347
 					atomic_set(&buf->deallocated, 0);
 				} else {
 					bsr_warn(91, BSR_LC_ETC, NO_OBJECT, "allocation of %s to offset buffer failed. size %d", name, new_size);
@@ -166,9 +161,9 @@ char* bsr_offset_ring_adjust(struct bsr_offset_buffer *buf, u64 new_size, char *
 		}
 	} else {
 		if (buf->total_size != new_size) {
-			// BSR-1145 when reallocating a buffer, if the buffer is in use, it returns NULL to deactivate the buffer and then reassign it.
+			// when reallocating a buffer, if the buffer is in use, it returns NULL to deactivate the buffer and then reassign it.
 			if (!atomic_read64(&buf->used_size)) {
-				// BSR-1347 use deallocated to prevent duplicate deallocated.
+				// use deallocated to prevent duplicate deallocated.
 				if (!deallocated && (deallocated == atomic_cmpxchg(&buf->deallocated, deallocated, 1))) {
 #ifdef _LIN
 					sub_kvmalloc_mem_usage(buf->buf, buf->total_size);
@@ -219,7 +214,7 @@ bool bsr_offset_ring_dispose(struct bsr_offset_buffer *buf, int offset)
 	next = disposed + size;
 
 	if (disposed != offset) {
-		// BSR-1145 if you dispose non-order offsets, set the next flag.
+		// if you dispose non-order offsets, set the next flag.
 		// failure to do so will result in incorrect data being referenced and inconsistent.
 		h->flags |= OFFSET_ALREADY_DISPOSED_FLAG;
 		return true;
@@ -230,7 +225,7 @@ bool bsr_offset_ring_dispose(struct bsr_offset_buffer *buf, int offset)
 
 	memset(buf->buf + offset, 0, size);
 
-	// BSR-1145 if OFFSET_ALREADY_DISPOSED_FLAG is set among the successive offsets, it is included in the dispose.
+	// if OFFSET_ALREADY_DISPOSED_FLAG is set among the successive offsets, it is included in the dispose.
 	if (acquired != next) {
 		do {
 			h = (struct bsr_offset_ring_header*)(buf->buf + next);
@@ -282,7 +277,7 @@ bool bsr_offset_ring_acquire(struct bsr_offset_buffer *buf, int *offset, int siz
 			if (next < disposed) {
 				if (atomic_cmpxchg(&buf->r_offset.acquired, acquired, next) != acquired) 
 					return false;
-				// BSR-1145 set the OFFSET_MOVE_TO_THE_FRONT flag if the remaining buffer size is less than the request size and moves for the front
+				// set the OFFSET_MOVE_TO_THE_FRONT flag if the remaining buffer size is less than the request size and moves for the front
 				// if the size left in the buffer is less than the header, the flags is not set.
 				if ((u64)(acquired + sizeof(struct bsr_offset_ring_header)) < buf_size)
 					h->flags = OFFSET_MOVE_TO_THE_FRONT;

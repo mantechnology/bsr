@@ -38,7 +38,7 @@ enum chg_state_flags {
 	CS_TWOPC	 = 1 << 9,
 	CS_IGN_OUTD_FAIL = 1 << 10,
 	CS_DONT_RETRY    = 1 << 11, /* Disable internal retry. Caller has a retry loop */
-	CS_ALREADY_LOCKED = 1 << 12, // BSR-1190 set if the lock has already been acquired, must be used with CS_HARD or CS_LOCAL_ONLY.
+	CS_ALREADY_LOCKED = 1 << 12, // set if the lock has already been acquired, must be used with CS_HARD or CS_LOCAL_ONLY.
 };
 
 extern void bsr_resume_al(struct bsr_device *device);
@@ -61,8 +61,6 @@ extern enum bsr_state_rv end_state_change_locked(struct bsr_resource *, bool loc
 extern void abort_prepared_state_change(struct bsr_resource *);
 extern void clear_remote_state_change(struct bsr_resource *resource);
 
-// DW-1073
-// DW-1257
 void twopc_end_nested(struct bsr_resource *resource, enum bsr_packet cmd, bool as_work);
 
 
@@ -71,7 +69,7 @@ extern union bsr_state bsr_get_device_state(struct bsr_device *, enum which_stat
 extern union bsr_state bsr_get_peer_device_state(struct bsr_peer_device *, enum which_state);
 extern union bsr_state bsr_get_connection_state(struct bsr_connection *, enum which_state);
 
-// DW-1605 try change_state again until timeout.
+// try change_state again until timeout.
 #ifdef _WIN
 #define stable_state_change(rv, resource, change_state) do{				\
 		int err = 0;							\
@@ -124,7 +122,6 @@ static inline enum bsr_state_rv change_cstate(struct bsr_connection *connection,
 }
 
 
-// DW-1892 
 extern void __change_peer_role(struct bsr_connection *, enum bsr_role, const char*);
 extern void __change_repl_state(struct bsr_peer_device *, enum bsr_repl_state, const char*);
 extern void __change_repl_state_and_auto_cstate(struct bsr_peer_device *, enum bsr_repl_state, const char*);

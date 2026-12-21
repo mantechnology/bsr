@@ -1,4 +1,4 @@
-// BSR-1006 rhel 9.1(5.14.0-162.6.1.el9_1.x86_64)
+// rhel 9.1(5.14.0-162.6.1.el9_1.x86_64)
 #include <linux/blkdev.h>
 
 void foo(void)

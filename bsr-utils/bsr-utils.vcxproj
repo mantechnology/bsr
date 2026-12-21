@@ -19,9 +19,6 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="bsrcon\command.cpp" />
-    <ClCompile Include="bsrcon\main.cpp" />
-    <ClCompile Include="bsrcon\mvol.cpp" />
     <ClCompile Include="user\shared\bsrmeta.c">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
@@ -100,7 +97,7 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
     </ClCompile>
-    <ClCompile Include="user\v9\bsradm_usage_cnt.c">
+    <ClCompile Include="user\v9\bsradm_metadata.c">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
@@ -138,10 +135,6 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="bsrcon\command.h" />
-    <ClInclude Include="bsrcon\log_manager.h" />
-    <ClInclude Include="bsrcon\mvol.h" />
-    <ClInclude Include="bsrcon\oos_trace.h" />
     <ClInclude Include="user\linux\bsr_config.h">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
@@ -279,7 +272,7 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>Utility</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v120</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
@@ -291,7 +284,7 @@
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>Utility</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <PlatformToolset>v120</PlatformToolset>
     <WholeProgramOptimization>false</WholeProgramOptimization>
@@ -319,140 +312,31 @@
   <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <PropertyGroup Label="UserMacros" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <LinkIncremental>true</LinkIncremental>
-    <IncludePath>$(SolutionDir)\bsr-utils\user\linux;$(SolutionDir)\bsr-utils\user\shared;$(SolutionDir)\bsr-headers\windows;$(SolutionDir)\bsr-headers;$(IncludePath)</IncludePath>
-    <TargetName>bsrcon</TargetName>
-    <OutDir>$(ProjectDir)\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(Platform)\$(Configuration)\</IntDir>
+  <PropertyGroup Condition="'$(Platform)'=='x64'">
+    <OutDir>$(ProjectDir)..\build\install\x64\$(Configuration)\</OutDir>
+    <TargetName>bsrDriverSetup</TargetName>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <LinkIncremental>true</LinkIncremental>
-    <IncludePath>$(SolutionDir)\bsr-utils\user\linux;$(SolutionDir)\bsr-utils\user\shared;$(SolutionDir)\bsr-headers\windows;$(SolutionDir)\bsr-headers;$(IncludePath)</IncludePath>
-    <TargetName>bsrcon</TargetName>
-    <OutDir>$(ProjectDir)\$(Platform)\$(Configuration)\</OutDir>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <LinkIncremental>false</LinkIncremental>
-    <TargetName>bsrcon</TargetName>
-    <IncludePath>$(SolutionDir)\bsr-utils\user\linux;$(SolutionDir)\bsr-utils\user\shared;$(SolutionDir)\bsr-headers\windows;$(SolutionDir)\bsr-headers;$(IncludePath)</IncludePath>
-    <OutDir>$(ProjectDir)\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(Platform)\$(Configuration)\</IntDir>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <LinkIncremental>false</LinkIncremental>
-    <TargetName>bsrcon</TargetName>
-    <IncludePath>$(SolutionDir)\bsr-utils\user\linux;$(SolutionDir)\bsr-utils\user\shared;$(SolutionDir)\bsr-headers\windows;$(SolutionDir)\bsr-headers;$(IncludePath)</IncludePath>
-    <OutDir>$(ProjectDir)\$(Platform)\$(Configuration)\</OutDir>
-  </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+  <ItemDefinitionGroup Condition="'$(Platform)'=='x64'">
     <ClCompile>
-      <PrecompiledHeader>
-      </PrecompiledHeader>
-      <WarningLevel>Level3</WarningLevel>
-      <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>_WIN;WIN32;_DEBUG;_CONSOLE;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <SDLCheck>true</SDLCheck>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <WarningLevel>Level4</WarningLevel>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
-    <PreBuildEvent>
-      <Command>"$(SolutionDir)\build\windows\scripts\cygwinBuild.bat" "$(SolutionDir)\build\windows\scripts\buildCli.sh" $(PlatformTarget)</Command>
-    </PreBuildEvent>
-    <PostBuildEvent>
-      <Command>copy /Y "$(TargetPath)" "$(SolutionDir)\build\windows\bin\"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <ClCompile>
-      <PrecompiledHeader>
-      </PrecompiledHeader>
-      <WarningLevel>Level3</WarningLevel>
-      <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <SDLCheck>true</SDLCheck>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-    </Link>
-    <PreBuildEvent>
-      <Command>"$(SolutionDir)\build\windows\scripts\cygwinBuild.bat" "$(SolutionDir)\build\windows\scripts\buildCli.sh" $(PlatformTarget)</Command>
-    </PreBuildEvent>
-    <PostBuildEvent>
-      <Command>copy /Y "$(TargetPath)" "$(SolutionDir)\build\windows\bin\"</Command>
-    </PostBuildEvent>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <PrecompiledHeader>
-      </PrecompiledHeader>
-      <Optimization>MaxSpeed</Optimization>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>_WIN;WIN32;NDEBUG;_CONSOLE;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <SDLCheck>true</SDLCheck>
-      <ForcedIncludeFiles>%(ForcedIncludeFiles)</ForcedIncludeFiles>
-      <StringPooling>true</StringPooling>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>Setupapi.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-    <PreBuildEvent>
-      <Command>"$(SolutionDir)\build\windows\scripts\cygwinBuild.bat" "$(SolutionDir)\build\windows\scripts\buildCli.sh" $(PlatformTarget)</Command>
-    </PreBuildEvent>
-    <PostBuildEvent>
-      <Command>copy /Y "$(TargetPath)" "$(SolutionDir)\build\windows\$(PlatformTarget)\bin\"
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrcon.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrcon.hash
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsradm.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsradm.hash
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrsetup.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrsetup.hash
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrmeta.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrmeta.hash</Command>
-    </PostBuildEvent>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <PrecompiledHeader>
-      </PrecompiledHeader>
-      <Optimization>MaxSpeed</Optimization>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>_WIN;WIN32;NDEBUG;_CONSOLE;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <SDLCheck>true</SDLCheck>
-      <ForcedIncludeFiles>%(ForcedIncludeFiles)</ForcedIncludeFiles>
-      <StringPooling>true</StringPooling>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>Setupapi.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-    <PreBuildEvent>
-      <Command>"$(SolutionDir)\build\windows\scripts\cygwinBuild.bat" "$(SolutionDir)\build\windows\scripts\buildCli.sh" $(PlatformTarget)</Command>
-    </PreBuildEvent>
-    <PostBuildEvent>
-      <Command>copy /Y "$(TargetPath)" "$(SolutionDir)\build\windows\$(PlatformTarget)\bin\"
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrcon.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrcon.hash
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsradm.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsradm.hash
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrsetup.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrsetup.hash
-certutil -hashfile $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrmeta.exe md5  | find /v ":" &gt; $(SolutionDir)\build\windows\$(PlatformTarget)\bin\bsrmeta.hash</Command>
-    </PostBuildEvent>
-  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(Platform)'=='x64'">
+    <ClCompile Include="..\build\install\driverSetup.cpp" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="BuildPublicCli" BeforeTargets="Build">
+    <PropertyGroup>
+      <CliArch Condition="'$(Platform)'=='Win32'">x86</CliArch>
+      <CliArch Condition="'$(Platform)'=='x64'">x64</CliArch>
+      <CliScripts>$(MSBuildProjectDirectory)\..\build\windows\scripts</CliScripts>
+    </PropertyGroup>
+    <Exec Command="&quot;$(CliScripts)\cygwinBuild.bat&quot; &quot;$(CliScripts)\buildCli.sh&quot; $(CliArch)" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

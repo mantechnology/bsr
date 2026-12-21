@@ -40,10 +40,9 @@ int g_mj_flush_buffers_filter;
 int g_use_volume_lock;
 int g_netlink_tcp_port;
 int g_daemon_tcp_port;
-LARGE_INTEGER g_frequency = { .QuadPart = 0 };		// DW-1961
+LARGE_INTEGER g_frequency = { .QuadPart = 0 };
 
 #ifdef _WIN_HANDLER_TIMEOUT
-// BSR-1060
 atomic_t g_handler_use;
 atomic_t g_handler_timeout;
 int g_handler_retry;
@@ -61,13 +60,12 @@ WCHAR g_ver[64];
 #define MAX_IDR_FREE (MAX_IDR_LEVEL * 2)
 
 KSTART_ROUTINE run_singlethread_workqueue;
-// BSR-109
 #if 0
 KSTART_ROUTINE adjust_changes_to_volume;
 #endif
 extern SIMULATION_DISK_IO_ERROR gSimulDiskIoError = {0,};
 
-// DW-1105 monitoring mount change thread state (FALSE : not working, TRUE : working)
+// monitoring mount change thread state (FALSE : not working, TRUE : working)
 atomic_t g_monitor_mnt_working = FALSE;
 
 extern struct mutex att_mod_mutex; 
@@ -572,7 +570,7 @@ mempool_t *mempool_create_slab_pool(int size, ULONG tag)
 		return 0;
 	}
 
-	// BSR-247 set allocations and tags.
+	// set allocations and tags.
 	p_pool->p_cache->size = size;
 	p_pool->p_cache->tag = tag;
 
@@ -603,7 +601,6 @@ void mempool_destroy_page_pool (mempool_t *p_pool)
 			ExDeleteNPagedLookasideList(&p_pool->pageLS);
 		}
 		else {
-			// BSR-247
 			if (p_pool->p_cache)
 				kfree(p_pool->p_cache); 
 		}
@@ -635,7 +632,6 @@ void* mempool_alloc(mempool_t *pool, gfp_t gfp_mask)
 			bsr_err(3, BSR_LC_MEMORY, NO_OBJECT, "Failed to allocate memory in ExAllocateFromNPagedLookasideList");
 		
 	} else {
-		// BSR-247
 		p = kzalloc(pool->p_cache->size, gfp_mask, pool->p_cache->tag);
 		if (!p) 
 			bsr_err(17, BSR_LC_MEMORY, NO_OBJECT, "Failed to allocate %d size memory in kzalloc", pool->p_cache->size);
@@ -738,7 +734,7 @@ struct bio *bio_alloc(gfp_t gfp_mask, int nr_iovecs, ULONG Tag)
 {
 	struct bio *bio;
 
-	if(nr_iovecs == 0) { // DW-1242 fix nr_iovecs is zero case.
+	if(nr_iovecs == 0) { // fix nr_iovecs is zero case.
 		return 0;
 	}
 	
@@ -768,7 +764,6 @@ void bio_free(struct bio *bio)
 }
 
 
-// DW-1538
 extern int submit_bio(struct bio* bio)
 {
 	//bio->bi_rw |= rw; 
@@ -943,10 +938,10 @@ long schedule_ex(wait_queue_head_t *q, long timeout, char *func, int line, bool 
 
             switch (status) {
             case STATUS_WAIT_0:
-				// DW-1862 fflush No event reset is required when waiting for IO to complete. 
+				// fflush No event reset is required when waiting for IO to complete.
 				//So we set the parameters for cases where ResetEvent is not needed.
 				if (auto_reset_event)
-					KeResetEvent(&q->wqh_event); // DW-105 use event and polling both.
+					KeResetEvent(&q->wqh_event); // use event and polling both.
                 break;
 
             case STATUS_WAIT_1:
@@ -977,7 +972,7 @@ long schedule_ex(wait_queue_head_t *q, long timeout, char *func, int line, bool 
 bool queue_work(struct workqueue_struct* queue, struct work_struct* work)
 {
 	struct work_struct_wrapper * wr = kmalloc(sizeof(struct work_struct_wrapper), 0, '68SB');
-	// DW-1051 fix NULL dereference.
+	// fix NULL dereference.
 	if(!wr) {
 		return false;
 	}
@@ -1189,7 +1184,7 @@ void up(struct semaphore *s)
 {
     if (KeReadStateSemaphore(&s->sem) < s->sem.Limit) {
         bsr_debug_sem("KeReleaseSemaphore before! KeReadStateSemaphore (%d)", KeReadStateSemaphore(&s->sem));
-		// DW-1496 KeReleaseSemaphore raised an exception(STATUS_SEMAPHORE_LIMIT_EXCEEDED) and handled it in try/except syntax
+		// KeReleaseSemaphore raised an exception(STATUS_SEMAPHORE_LIMIT_EXCEEDED) and handled it in try/except syntax
 		try{
 			KeReleaseSemaphore(&s->sem, IO_NO_INCREMENT, 1, FALSE);
 		} except(EXCEPTION_EXECUTE_HANDLER){
@@ -1245,7 +1240,7 @@ void releaseSpinLock(KSPIN_LOCK *lock, KIRQL flags)
 	KeReleaseSpinLock(lock, flags);
 }
 
-// DW-903 protect lock recursion
+// protect lock recursion
 // if current thread equal lock owner thread, just increase refcnt
 
 unsigned long _spin_lock_irqsave(spinlock_t *lock)
@@ -1272,13 +1267,13 @@ void spin_unlock(spinlock_t *lock)
 	spin_unlock_irq(lock);
 }
 
-// DW-903 protect lock recursion
+// protect lock recursion
 // if current thread equal lock owner thread, just increase refcnt
 
 void spin_lock_irq(spinlock_t *lock)
 {
 	PKTHREAD curthread = KeGetCurrentThread();
-	if( curthread == lock->OwnerThread) {// DW-903 protect lock recursion
+	if( curthread == lock->OwnerThread) {// protect lock recursion
 		bsr_warn(25, BSR_LC_THREAD, NO_OBJECT, "thread:%p spinlock recursion is happened! function:%s line:%d", curthread, __FUNCTION__, __LINE__);
 	} else {
 		acquireSpinLock(&lock->spinLock, &lock->saved_oldIrql);
@@ -1310,7 +1305,7 @@ void spin_unlock_irqrestore(spinlock_t *lock, long flags)
 	}
 }
 
-// DW-903 protect lock recursion
+// protect lock recursion
 // if current thread equal lock owner thread, just increase refcnt
 void spin_lock_bh(spinlock_t *lock)
 {
@@ -1345,7 +1340,6 @@ void local_irq_enable()
 	spin_unlock_irq(&g_irqLock);
 }
 
-// BSR-426
 BOOLEAN is_spin_lock_in_current_thread(spinlock_t *lock)
 {
 	PKTHREAD curthread = KeGetCurrentThread();
@@ -1481,7 +1475,7 @@ __mod_timer(struct timer_list *timer, ULONG_PTR expires, bool pending_only)
 	else {
 		expires -= current_milisec;
 		BUG_ON_UINT32_OVER(expires);
-		// BSR-1176 RtlConvertLongToLargeInteger() can only handle 32-bit integer ranges, so modify the values directly
+		// RtlConvertLongToLargeInteger() can only handle 32-bit integer ranges, so modify the values directly
 		nWaitTime.QuadPart = (RELATIVE(MILLISECONDS((LONG)expires)));
 	}
 
@@ -1597,7 +1591,7 @@ void del_gendisk(struct gendisk *disk)
 	}
 #endif
 
-	// DW-1493 WSK_EVENT_DISCONNECT disable
+	// WSK_EVENT_DISCONNECT disable
 	if (sock->sk){
 		status = SetEventCallbacks(sock, WSK_EVENT_DISCONNECT | WSK_EVENT_DISABLE);
 		bsr_debug(80, BSR_LC_SOCKET, NO_OBJECT,"WSK_EVENT_DISABLE (sock = 0x%p)", sock);
@@ -1776,7 +1770,7 @@ int generic_make_request(struct bio *bio)
 	}
 
 	if (KeGetCurrentIrql() <= DISPATCH_LEVEL) {
-		// DW-1831 check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
+		// check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
 		if (bio && bio->bi_bdev && bio->bi_bdev->bd_disk && bio->bi_bdev->bd_disk->pDeviceExtension) {
 			status = IoAcquireRemoveLock(&bio->bi_bdev->bd_disk->pDeviceExtension->RemoveLock, NULL);
 			if (!NT_SUCCESS(status)) {
@@ -1800,7 +1794,7 @@ int generic_make_request(struct bio *bio)
 		bio->bi_size = 0;
 		offset.QuadPart = 0;
 
-		// DW-1961 Save timestamp for IO latency measurement
+		// Save timestamp for IO latency measurement
 		if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 			bio->flush_ts = timestamp();
 
@@ -1839,7 +1833,7 @@ retry:
 				);
 
 	if (!newIrp) {
-		// DW-2156 if the irp allocation fails, try again three times.
+		// if the irp allocation fails, try again three times.
 		if (retry < 3) {
 			LARGE_INTEGER	delay;
 
@@ -1851,7 +1845,7 @@ retry:
 		}
 
 		bsr_err(48, BSR_LC_MEMORY, NO_OBJECT, "Failed to allocation of IRP in IoBuildAsynchronousFsdRequest.");
-		// DW-1831 check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
+		// check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
 		if (bio && bio->bi_bdev && bio->bi_bdev->bd_disk && bio->bi_bdev->bd_disk->pDeviceExtension)
 			IoReleaseRemoveLock(&bio->bi_bdev->bd_disk->pDeviceExtension->RemoveLock, NULL);
 		return -ENOMEM;
@@ -1864,7 +1858,7 @@ retry:
 			pIoNextStackLocation->Flags = bio->MasterIrpStackFlags;
 		} else { 
 			//apply meta I/O's write_ordering
-			// DW-1300 get bsr device from gendisk.
+			// get bsr device from gendisk.
 			struct bsr_device* device = bio->bi_bdev->bd_disk->bsr_device;
 			if(device && device->resource->write_ordering >= WO_BDEV_FLUSH) {
 				pIoNextStackLocation->Flags |= (SL_WRITE_THROUGH | SL_FT_SEQUENTIAL_WRITE);
@@ -1880,11 +1874,11 @@ retry:
 	if (gSimulDiskIoError.ErrorFlag && gSimulDiskIoError.ErrorType == SIMUL_DISK_IO_ERROR_TYPE0) {
 		if (IsDiskError()) {
 			bsr_err(4, BSR_LC_IO, NO_OBJECT,"SimulDiskIoError: type0...............ErrorFlag:%d ErrorCount:%d",gSimulDiskIoError.ErrorFlag, gSimulDiskIoError.ErrorCount);
-			// DW-1831 check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
+			// check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
 			if (bio && bio->bi_bdev && bio->bi_bdev->bd_disk && bio->bi_bdev->bd_disk->pDeviceExtension)
 				IoReleaseRemoveLock(&bio->bi_bdev->bd_disk->pDeviceExtension->RemoveLock, NULL);
 
-			// DW-859 Without unlocking mdl and freeing irp, freeing buffer causes bug check code 0x4e(0x9a, ...)
+			// Without unlocking mdl and freeing irp, freeing buffer causes bug check code 0x4e(0x9a, ...)
 			// When 'generic_make_request' returns an error code, bi_end_io is called to clean up the bio but doesn't do for irp. We should free irp that is made but wouldn't be delivered.
 			// If no error simulation, calling 'IoCallDriver' verifies our completion routine called so that irp will be freed there.
 			if (newIrp->MdlAddress != NULL) {
@@ -1904,7 +1898,7 @@ retry:
 	add_untagged_mdl_mem_usage(buffer, bio->bi_size);
 	add_untagged_mem_usage(IoSizeOfIrp(bio->bi_bdev->bd_disk->pDeviceExtension->TargetDeviceObject->StackSize));
 
-	// DW-1495 If any volume is set to read only, all writes operations are paused temporarily. 
+	// If any volume is set to read only, all writes operations are paused temporarily.
 	if (io == IRP_MJ_WRITE){
 		mutex_lock(&att_mod_mutex);
 		IoCallDriver(bio->bi_bdev->bd_disk->pDeviceExtension->TargetDeviceObject, newIrp);
@@ -2239,7 +2233,7 @@ void *idr_get_next(struct idr *idp, int *nextidp)
 	return NULL;
 }
 
-// BSR-109 function disable
+// function disable
 #if 0
  * @brief
  *	Recreate the VOLUME_EXTENSION's MountPoint, Minor, block_device
@@ -2256,7 +2250,7 @@ void update_targetdev(PVOLUME_EXTENSION pvext, bool bMountPointUpdate)
 		return;
 	}
 
-	// DW-1681 Since there is a performance problem in update_targetdev, it is discriminated whether or not to update the mount point.
+	// Since there is a performance problem in update_targetdev, it is discriminated whether or not to update the mount point.
 	if(bMountPointUpdate) {
 		if(!IsEmptyUnicodeString(&pvext->MountPoint)) {
 			ucsdup (&old_mount_point, pvext->MountPoint.Buffer, pvext->MountPoint.Length);
@@ -2272,12 +2266,12 @@ void update_targetdev(PVOLUME_EXTENSION pvext, bool bMountPointUpdate)
 			if (!IsEmptyUnicodeString(&pvext->MountPoint))
 				bsr_debug(50, BSR_LC_VOLUME, NO_OBJECT,"new mount point:%wZ", &pvext->MountPoint);
 
-			// DW-1105 detach volume when replicating volume letter is changed.
+			// detach volume when replicating volume letter is changed.
 			if (pvext->Active && bWasExist) {
 				if(IsEmptyUnicodeString(&pvext->MountPoint) || 
 					!RtlEqualUnicodeString(&pvext->MountPoint, &old_mount_point, TRUE) ) {
 
-					// DW-1300 get device and get reference.
+					// get device and get reference.
 					struct bsr_device *device = get_device_with_vol_ext(pvext, TRUE);
 					if (device && get_ldev_if_state(device, D_NEGOTIATING)) {
 						bsr_warn(73, BSR_LC_ETC,"replicating volume letter is changed, detaching");
@@ -2285,7 +2279,7 @@ void update_targetdev(PVOLUME_EXTENSION pvext, bool bMountPointUpdate)
 						change_disk_state(device, D_DETACHING, CS_HARD, NULL);						
 						put_ldev(__FUNCTION__, device);
 					}
-					// DW-1300 put device reference count when no longer use.
+					// put device reference count when no longer use.
 					if (device)
 						kref_put(&device->kref, bsr_destroy_device);
 				}
@@ -2297,8 +2291,7 @@ void update_targetdev(PVOLUME_EXTENSION pvext, bool bMountPointUpdate)
 		}
 	} 
 	
-	// DW-1109 not able to get volume size in add device routine, get it here if no size is assigned.
-	// DW-1469
+	// not able to get volume size in add device routine, get it here if no size is assigned.
 	d_size = get_targetdev_volsize(pvext);
 	
 	if ( pvext->dev->bd_contains && (pvext->dev->bd_contains->d_size != d_size) ) {	
@@ -2308,14 +2301,14 @@ void update_targetdev(PVOLUME_EXTENSION pvext, bool bMountPointUpdate)
 	bsr_debug(51, BSR_LC_VOLUME, NO_OBJECT,"d_size: %lld bytes bd_contains->d_size: %lld bytes max_hw_sectors: %lld sectors", d_size, pvext->dev->bd_contains ? pvext->dev->bd_contains->d_size : 0, pvext->dev->bd_disk->queue->max_hw_sectors);
 }
 
-// DW-1105 refresh all volumes and handle changes.
+// refresh all volumes and handle changes.
 void adjust_changes_to_volume(PVOID pParam)
 {
 	UNREFERENCED_PARAMETER(pParam);
 	refresh_targetdev_list();
 }
 
-// DW-1105 request mount manager to notify us whenever there is a change in the mount manager's persistent symbolic link name database.
+// request mount manager to notify us whenever there is a change in the mount manager's persistent symbolic link name database.
 void monitor_mnt_change(PVOID pParam)
 {
 	UNREFERENCED_PARAMETER(pParam);
@@ -2354,7 +2347,7 @@ void monitor_mnt_change(PVOID pParam)
 			break;
 		}
 
-		// DW-1105 set state as 'working', this can be set as 'not working' by stop_mnt_monitor.
+		// set state as 'working', this can be set as 'not working' by stop_mnt_monitor.
 		atomic_set(&g_monitor_mnt_working, TRUE);
 
 		MOUNTMGR_CHANGE_NOTIFY_INFO mcni1 = { 0, }, mcni2 = { 0, };
@@ -2398,7 +2391,7 @@ void monitor_mnt_change(PVOID pParam)
 	}
 }
 
-// DW-1105 start monitoring mount change thread.
+// start monitoring mount change thread.
 NTSTATUS start_mnt_monitor()
 {
 	NTSTATUS status = STATUS_UNSUCCESSFUL;
@@ -2419,13 +2412,13 @@ NTSTATUS start_mnt_monitor()
 }
 #endif 
 
-// DW-1105 stop monitoring mount change thread.
+// stop monitoring mount change thread.
 void stop_mnt_monitor()
 {
 	atomic_set(&g_monitor_mnt_working, FALSE);
 }
 
-// BSR-109 function disable
+// function disable
 #if 0
 /**
  * @brief
@@ -2488,7 +2481,7 @@ struct block_device * create_bsr_block_device(IN OUT PVOLUME_EXTENSION pvext)
 {
     struct block_device * dev;
 
-	// DW-1109 need to increase reference count of device object to guarantee not to be freed while we're using.
+	// need to increase reference count of device object to guarantee not to be freed while we're using.
 	ObReferenceObject(pvext->DeviceObject);
 
     dev = kmalloc(sizeof(struct block_device), 0, 'C5SB');
@@ -2536,15 +2529,15 @@ gendisk_failed:
 	return NULL;
 }
 
-// DW-1109 delete bsr bdev when ref cnt gets 0, clean up all resources that has been created in create_bsr_block_device.
+// delete bsr bdev when ref cnt gets 0, clean up all resources that has been created in create_bsr_block_device.
 void delete_bsr_block_device(struct kref *kref)
 {
 	struct block_device *bdev = container_of(kref, struct block_device, kref);
 
-	// DW-2081 pDeviceExtension shall only be referred to before calling ObDereferenceObject(). This is because the device may already be the device from which the IoDeleteDevice() has been called.
-	// DW-1381: set dev as NULL not to access from this volume extension since it's being deleted.
+	// pDeviceExtension shall only be referred to before calling ObDereferenceObject(). This is because the device may already be the device from which the IoDeleteDevice() has been called.
+	// set dev as NULL not to access from this volume extension since it's being deleted.
 	bdev->bd_disk->pDeviceExtension->dev = NULL;
-	// DW-1109: reference count has been increased when we create block device, decrease here.
+	// reference count has been increased when we create block device, decrease here.
 	ObDereferenceObject(bdev->bd_disk->pDeviceExtension->DeviceObject);
 
 	blk_cleanup_queue(bdev->bd_disk->queue);
@@ -2564,13 +2557,13 @@ struct bsr_device *get_device_with_vol_ext(PVOLUME_EXTENSION pvext, bool bCheckR
 	if (KeGetCurrentIrql() > DISPATCH_LEVEL)
 		return NULL;
 
-	// DW-1381 dev is set as NULL when block device is destroyed.
+	// dev is set as NULL when block device is destroyed.
 	if (!pvext->dev) {
 		bsr_err(4, BSR_LC_VOLUME, NO_OBJECT,"Failed to get bsr device due to no block device is assigned");
 		return NULL;		
 	}
 
-	// DW-1381 check if device is removed already.
+	// check if device is removed already.
 	if (bCheckRemoveLock) {
 		NTSTATUS status = IoAcquireRemoveLock(&pvext->RemoveLock, NULL);
 		if (!NT_SUCCESS(status)) {
@@ -2706,7 +2699,7 @@ cleanup:
  *	- ignore if last character is '/', '\', ':'
  *	- '?' equal '\' in case windows  
  */
-// BSR-109 UNICODE_STRING, WCHAR comparison
+// UNICODE_STRING, WCHAR comparison
 bool is_equal_volume_link(
 	_In_ UNICODE_STRING * lhs,
 	_In_ WCHAR * rhs,
@@ -2789,9 +2782,9 @@ struct block_device *blkdev_get_by_link(UNICODE_STRING * name, bool bUpdatetarge
 		
 	MVOL_LOCK();
 	for (; pVExt; pVExt = pVExt->Next) {
-		// BSR-109 disable this feature as a change in how mount information is updated
+		// disable this feature as a change in how mount information is updated
 #if 0
-		// DW-1728 update the volume's GUID information again for a volume without a GUID (VHD).
+		// update the volume's GUID information again for a volume without a GUID (VHD).
 		if(IsEmptyUnicodeString(&pVExt->VolumeGuid)) { 
 			update_targetdev(pVExt, TRUE);
 		} else {
@@ -2807,7 +2800,7 @@ struct block_device *blkdev_get_by_link(UNICODE_STRING * name, bool bUpdatetarge
 			pVExt->VolumeGuid : pVExt->MountPoint;
 		if (plink && is_equal_volume_link(name, plink, false)) {
 			// break;	
-			// DW-1702 fixup the logic to perform update_targetdev on all volumes at blkdev_get_by_link. Even if found VExt, no break;
+			// fixup the logic to perform update_targetdev on all volumes at blkdev_get_by_link. Even if found VExt, no break;
 			pRetVExt = pVExt;
 		}
 	}
@@ -2993,7 +2986,7 @@ int call_usermodehelper(char *path, char **argv, char **envp, unsigned int wait)
 
 		bsr_debug(82, BSR_LC_SOCKET, NO_OBJECT, "Wait Hi");
 
-		// DW-2170 the first received data after connection must be the same as DRBD_DAEMON_SOCKET_STRING.
+		// the first received data after connection must be the same as DRBD_DAEMON_SOCKET_STRING.
 		if ((readcount = Receive(pSock, &hello, (long)strlen(BSR_DAEMON_SOCKET_STRING), 0, handler_timeout, NULL)) == (long)strlen(BSR_DAEMON_SOCKET_STRING)) {
 			bsr_debug(83, BSR_LC_SOCKET, NO_OBJECT, "recv HI!!! ");
 		} else {
@@ -3014,7 +3007,7 @@ int call_usermodehelper(char *path, char **argv, char **envp, unsigned int wait)
 			goto error;
 		}
 
-		// DW-2170 send DRBD_DAEMON_SOCKET_STRING.
+		// send DRBD_DAEMON_SOCKET_STRING.
 		if ((Status = SendLocal(pSock, BSR_DAEMON_SOCKET_STRING, (unsigned int)strlen(BSR_DAEMON_SOCKET_STRING), 0, handler_timeout)) != (long)strlen(BSR_DAEMON_SOCKET_STRING)) {
 			bsr_err(108, BSR_LC_SOCKET, NO_OBJECT, "send socket string fail stat=0x%x\n", Status);
 			ret = -1;
@@ -3071,7 +3064,6 @@ void panic(char *msg)
 #ifdef _WIN_EVENTLOG
 	WriteEventLogEntryData((ULONG) DEV_ERR_3003, 0, 0, 1, L"%S", msg);
 #endif
-// DW-1587 
 //	The code that caused the BugCheck was written as needed.
 #pragma warning (disable: 28159)
 	KeBugCheckEx(0xddbd, (ULONG_PTR)__FILE__, (ULONG_PTR)__func__, 0x12345678, 0xd8bdd8bd);
@@ -3227,7 +3219,6 @@ NTSTATUS SaveCurrentValue(PCWSTR valueName, int value)
 	return status;
 }
 
-// DW-1469
 int bsr_resize(struct bsr_device *device)
 {
 	struct disk_conf *old_disk_conf, *new_disk_conf = NULL;
@@ -3370,7 +3361,6 @@ void msleep(int millisecs)
 	KeDelayExecutionThread(KernelMode, FALSE, &delay);
 }
 
-// BSR-874
 extern atomic_t64 g_untagged_mem_usage;
 
 void add_untagged_mem_usage(LONGLONG a)

@@ -23,8 +23,6 @@
 
 #define BATCH_TIMEOUT 60000
 #define BUFFER_SIZE 500
-// BSR-694
-#define DEFAULT_BSRMON_PERIOD 1
 
 DWORD Install(const TCHAR * full_path, const TCHAR * pName);
 DWORD UnInstall(const TCHAR * pName);
@@ -44,12 +42,12 @@ HANDLE g_monThread = NULL;
 int get_daemon_port();
 BOOL g_bProcessStarted = TRUE;
 
-// BSR-941 rename the windows bsr service to bsr
+// rename the windows bsr service to bsr
 TCHAR * ServiceName = _T("bsr");
 TCHAR * ServiceDisplayName = _T("BSR for Windows");
-// DW-1741 ko
+// ko
 TCHAR * DescriptionKO = _T("BSR의 Windows 버전으로 실시간 블럭레벨 복제를 제공합니다. 이 서비스를 중지하면 복제 서비스에 문제가 발생할 수 있습니다.");
-// DW-1741 en
+// en
 TCHAR * DescriptionEN = _T("Provides real-time block-level replication with a Windows version of the BSR. Stopping this service can cause problems with the replication service.");
 
 SERVICE_TABLE_ENTRY		g_lpServiceStartTable[] =
@@ -102,9 +100,8 @@ VOID WriteLog(wchar_t* pMsg)
     DeregisterEventSource(hEventLog);
 }
 
-// DW-1505 Return the oldest filename if the number of files 
+// Return the oldest filename if the number of files
 // with search names is NUMOFLOGS or greater  
-// BSR-579
 #define NUMOFLOGS 3
 TCHAR* GetOldestFileName(TCHAR* FileAllPath)
 {
@@ -351,7 +348,7 @@ DWORD KillService(const TCHAR * pName)
     return err;
 }
 
-// DW-1741 add update service description
+// add update service description
 DWORD UpdateDescription(const TCHAR * pName, const TCHAR * lang)
 {
 	wchar_t pTemp[1024] = { 0, };
@@ -461,7 +458,7 @@ VOID ExecuteSubProcess()
     }
 }
 
-// DW-2164 read daemon_tcp_port registry value (default DRBD_DAEMON_TCP_PORT)
+// read daemon_tcp_port registry value (default DRBD_DAEMON_TCP_PORT)
 int get_daemon_port()
 
 {
@@ -489,22 +486,6 @@ int get_daemon_port()
 	}
 
 	return value;
-}
-
-// BSR-1048
-VOID WriteKernelLog(const TCHAR *message)
-{
-	TCHAR cmd[MAX_PATH] = { 0 };
-	TCHAR tmp[256] = { 0, };
-	DWORD ret;
-	DWORD dwPID;
-
-	_stprintf_s(cmd, _T("bsrcon /write_kernel_log 6 \"%ws\""), message);
-	ret = RunProcess(EXEC_MODE_CMD, SW_NORMAL, NULL, cmd, gServicePath, dwPID, BATCH_TIMEOUT, NULL, NULL);
-	if (ret) {
-		_stprintf_s(tmp, _T("failed to write kernel log:%d\n"), ret);
-		WriteLog(tmp);
-	}
 }
 
 VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv)
@@ -538,8 +519,7 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv)
         WriteLog(pTemp);
         return;
     }
-
-	WriteKernelLog(_T("bsr service start pending"));
+    WriteLog(L"bsr service start pending\n");
 
     // Initialization complete - report running status 
     g_tServiceStatus.dwCurrentState = SERVICE_RUNNING;
@@ -577,19 +557,7 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv)
 #endif
 
     RcBsrStart();
-
-	// BSR-1043
-#if 0
-	TCHAR szFullPath[MAX_PATH] = { 0 }; DWORD ret; TCHAR tmp[256] = { 0, }; DWORD dwPID;
-	_stprintf_s(szFullPath, _T("\"%ws\\%ws\" %ws %ws"), gServicePath, _T("bsrcon"), _T("/get_log"), _T("..\\log\\ServiceStart.log"));
-	ret = RunProcess(EXEC_MODE_CMD, SW_NORMAL, NULL, szFullPath, gServicePath, dwPID, BATCH_TIMEOUT, NULL, NULL);
-	if (ret) {
-		_stprintf_s(tmp, _T("service start bsrlog fail:%d\n"), ret);
-		WriteLog(tmp);
-	}
-#endif
-
-	WriteKernelLog(_T("bsr service start"));
+    WriteLog(L"bsr service start\n");
 
     while (g_bProcessStarted) {
         Sleep(3000);
@@ -599,63 +567,6 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv)
 
     //BsrSetStatus(SERVICE_STOPPED);
 }
-
-// BSR-1043
-#if 0
-VOID ExecPreShutDownLog(TCHAR *PreShutdownTime, TCHAR *OldPreShutdownTime)
-{
-	// DW-1505 Keep only NUMOFLOGS(10) Preshutdown logs 
-	size_t path_size; WCHAR BsrPath[MAX_PATH] = { 0, }; WCHAR BsrLogPath[MAX_PATH] = { 0, }; TCHAR tmp[256] = { 0, };
-	TCHAR *OldestFileName;  WCHAR FindAllLogFileName[MAX_PATH] = { 0, };
-	errno_t result = _wgetenv_s(&path_size, BsrPath, MAX_PATH, L"BSR_PATH");
-	if (result || (BsrPath == NULL) || !wcslen(BsrPath)) {
-		wcscpy_s(BsrPath, L"c:\\Program Files\\bsr\\bin");
-	}
-	wcsncpy_s(BsrLogPath, BsrPath, wcslen(BsrPath) - strlen("bin"));
-	wcscat_s(BsrLogPath, L"log\\");
-	wcscat_s(FindAllLogFileName, BsrLogPath);
-	wcscat_s(FindAllLogFileName, _T("Preshutdown*")); // Path to file name beginning with 'Preshutdown'
-
-	while ((OldestFileName = GetOldestFileName(FindAllLogFileName)) != NULL){
-		WCHAR DeleteFileName[MAX_PATH] = { 0, };
-		wcsncpy_s(DeleteFileName, BsrLogPath, wcslen(BsrLogPath));
-		wcscat_s(DeleteFileName, OldestFileName);
-		// Delete oldest file by name  
-		if (DeleteFile(DeleteFileName) == 0){
-			_stprintf_s(tmp, _T("fail to delete oldest Preshutdown log error = %d\n"), GetLastError());
-			WriteLog(tmp);
-			break;
-		}
-	}
-
-	TCHAR szFullPath[MAX_PATH] = { 0 }; DWORD ret; DWORD dwPID;
-
-	_stprintf_s(szFullPath, _T("\"%ws\\%ws\" %ws %ws"), gServicePath, _T("bsrcon"), _T("/get_log"), _T("..\\log\\"));
-	// Change Preshutdown log name to date(eg. Preshutdown-YEAR-MONTH-DAY-HOUR-MINUTE.log)
-	_tcscat_s(szFullPath, MAX_PATH, PreShutdownTime);
-
-	ret = RunProcess(EXEC_MODE_CMD, SW_NORMAL, NULL, szFullPath, gServicePath, dwPID, BATCH_TIMEOUT, NULL, NULL);
-	if (ret) {
-		_stprintf_s(tmp, _T("service preshutdown bsrlog fail:%d\n"), ret);
-		WriteLog(tmp);
-	}
-	else {
-		// DW-1821 delete old log
-		if (OldPreShutdownTime != NULL) {
-			WCHAR DeleteFileName[MAX_PATH] = { 0, };
-
-			wcsncpy_s(DeleteFileName, BsrLogPath, wcslen(BsrLogPath));
-			wcscat_s(DeleteFileName, OldPreShutdownTime);
-			// Delete oldest file by name  
-			if (DeleteFile(DeleteFileName) == 0){
-				_stprintf_s(tmp, _T("fail to delete oldest Preshutdown log error = %d\n"), GetLastError());
-				WriteLog(tmp);
-			}
-		}
-	}
-}
-#endif
-
 
 #ifdef SERVICE_HANDLER_EX
 DWORD WINAPI ServiceHandlerEx(_In_ DWORD  fdwControl, _In_ DWORD  dwEventType, _In_ LPVOID lpEventData, _In_ LPVOID lpContext)
@@ -669,29 +580,26 @@ VOID WINAPI ServiceHandler(DWORD fdwControl)
     switch (fdwControl) {
         case SERVICE_CONTROL_STOP:
 			wsprintf(pTemp, L"ServiceHandler SERVICE_CONTROL_STOP\n");
-			WriteKernelLog(_T("bsr service handler stop"));
             WriteLog(pTemp);
             g_tServiceStatus.dwCurrentState = SERVICE_STOP_PENDING;
             break;
         case SERVICE_CONTROL_SHUTDOWN:
 			wsprintf(pTemp, L"ServiceHandler SERVICE_CONTROL_SHUTDOWN\n");
-			WriteKernelLog(_T("bsr service handler shutdown"));
             WriteLog(pTemp);
             g_tServiceStatus.dwCurrentState = SERVICE_STOP_PENDING;
             break;
         case SERVICE_CONTROL_PRESHUTDOWN:
 			wsprintf(pTemp, L"ServiceHandler SERVICE_CONTROL_PRESHUTDOWN\n");
-			WriteKernelLog(_T("bsr service handler preshutdown"));
             WriteLog(pTemp);
             g_tServiceStatus.dwCurrentState = SERVICE_STOP_PENDING;
             break;
         case SERVICE_CONTROL_PAUSE:
 			g_tServiceStatus.dwCurrentState = SERVICE_PAUSED;
-			WriteKernelLog(_T("bsr service handler paused"));
+			WriteLog(L"bsr service handler paused\n");
             break;
         case SERVICE_CONTROL_CONTINUE:
 			g_tServiceStatus.dwCurrentState = SERVICE_RUNNING;
-			WriteKernelLog(_T("bsr service handler running"));
+			WriteLog(L"bsr service handler running\n");
             break;
         case SERVICE_CONTROL_INTERROGATE:
             break;
@@ -721,43 +629,8 @@ VOID WINAPI ServiceHandler(DWORD fdwControl)
         case SERVICE_CONTROL_SHUTDOWN:
         case SERVICE_CONTROL_PRESHUTDOWN:
 			
-			if (SERVICE_CONTROL_STOP == fdwControl) {
+			RcBsrStop();
 
-				RcBsrStop();
-			// BSR-1043
-#if 0
-				TCHAR szFullPath[MAX_PATH] = { 0 }; DWORD ret; TCHAR tmp[256] = { 0, }; DWORD dwPID;
-				_stprintf_s(szFullPath, _T("\"%ws\\%ws\" %ws %ws"), gServicePath, _T("bsrcon"), _T("/get_log"), _T("..\\log\\ServiceStop.log"));
-				ret = RunProcess(EXEC_MODE_CMD, SW_NORMAL, NULL, szFullPath, gServicePath, dwPID, BATCH_TIMEOUT, NULL, NULL);
-				if (ret) {
-					_stprintf_s(tmp, _T("service stop bsrlog fail:%d\n"), ret);
-					WriteLog(tmp);
-				}
-#endif
-			}
-
-			else {
-				// BSR-1043
-#if 0
-				TCHAR szFullPath[MAX_PATH] = { 0 };
-				TCHAR tmp[256] = { 0, }; 
-				TCHAR sPreShutdownTime[MAX_PATH], ePreShutdownTime[MAX_PATH];
-				SYSTEMTIME sTime;
-
-				// DW-1821 log before running RcBsrStop() when the system shuts down.
-				GetLocalTime(&sTime);
-				_stprintf_s(sPreShutdownTime, MAX_PATH, _T("Preshutdown-s-%02d-%02d-%02d-%02d-%02d.log"), sTime.wYear, sTime.wMonth, sTime.wDay, sTime.wHour, sTime.wMinute);
-				ExecPreShutDownLog(sPreShutdownTime, NULL);
-#endif
-				RcBsrStop();
-				// BSR-1043
-#if 0
-				GetLocalTime(&sTime);
-				_stprintf_s(ePreShutdownTime, MAX_PATH, _T("Preshutdown-%02d-%02d-%02d-%02d-%02d.log"), sTime.wYear, sTime.wMonth, sTime.wDay, sTime.wHour, sTime.wMinute);
-				ExecPreShutDownLog(ePreShutdownTime, sPreShutdownTime);
-#endif
-			}
-			
 #ifdef _WIN32_LOGLINK
 			extern int g_loglink_usage;
 			if (g_loglink_usage != LOGLINK_NOT_USED) {
@@ -790,7 +663,7 @@ VOID WINAPI ServiceHandler(DWORD fdwControl)
             }
             wsprintf(pTemp, L"ServiceHandler SERVICE_STOPPED done.\n");
             WriteLog(pTemp);
-			WriteKernelLog(_T("bsr service stop"));
+
     }
 #ifdef SERVICE_HANDLER_EX
 	return 0;

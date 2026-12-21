@@ -7,7 +7,6 @@
 #include "../bsr-headers/bsr_ioctl.h"
 
 
-// BSR-577
 static int bsr_set_minlog_lv(LOGGING_MIN_LV __user * args)
 {
 	LOGGING_MIN_LV loggingMinLv;
@@ -33,7 +32,6 @@ static int bsr_set_minlog_lv(LOGGING_MIN_LV __user * args)
 		bsr_warn(92, BSR_LC_DRIVER, NO_OBJECT,"Invalidate logging type(%d)", loggingMinLv.nType);
 	}
 	
-	// DW-2008
 	bsr_info(125, BSR_LC_DRIVER, NO_OBJECT, "set minimum log level, type : %s(%d), minumum level : %s(%d) => %s(%d)",
 				g_log_type_str[loggingMinLv.nType], loggingMinLv.nType, 
 				g_default_lv_str[previous_lv_min], previous_lv_min, 
@@ -42,8 +40,6 @@ static int bsr_set_minlog_lv(LOGGING_MIN_LV __user * args)
 	return Get_log_lv();
 }
 
-// BSR-1052
-// BSR-1048 
 static int bsr_get_log(BSR_LOG __user *bsr_log) 
 {
 	int err;
@@ -62,7 +58,6 @@ static int bsr_get_log(BSR_LOG __user *bsr_log)
 	return err;
 }
 
-// BSR-597
 static int bsr_set_log_max_count(unsigned int __user * args)
 {
 	unsigned int log_file_max_count = LOG_FILE_COUNT_DEFAULT;
@@ -81,7 +76,6 @@ static int bsr_set_log_max_count(unsigned int __user * args)
 	return 0;
 }
 
-// BSR-626
 static int bsr_set_handler_use(HANDLER_INFO __user *args)
 {
 	HANDLER_INFO h_info;
@@ -99,8 +93,7 @@ static int bsr_set_handler_use(HANDLER_INFO __user *args)
 	return 0;
 }
 
-// BSR-740
-static int bsr_set_bsrmon_run(unsigned int __user * args)
+static int bsr_set_stats_mask(unsigned int __user * args)
 {
 	unsigned int run = 1;
 	int err;
@@ -108,26 +101,25 @@ static int bsr_set_bsrmon_run(unsigned int __user * args)
 	err = copy_from_user(&run, args, sizeof(unsigned int));
 
 	if (err) {
-		bsr_err(143, BSR_LC_DRIVER, NO_OBJECT, "Failed to set bsrmon run due to failure to copy from user");
+		bsr_err(143, BSR_LC_DRIVER, NO_OBJECT, "Failed to copy the statistics mask from user space");
 		return err;
 	}
 
-	bsr_debug(144, BSR_LC_DRIVER, NO_OBJECT, "set bsrmon_run %u => %u", atomic_read(&g_bsrmon_run), run);
-	atomic_set(&g_bsrmon_run, run);
+	bsr_debug(144, BSR_LC_DRIVER, NO_OBJECT, "set statistics mask %u => %u", atomic_read(&g_bsr_stats_mask), run);
+	atomic_set(&g_bsr_stats_mask, run);
 
 	return 0;
 }
 
- // BSR-740
- static int bsr_get_bsrmon_run(unsigned int __user * args)
+ static int bsr_get_stats_mask(unsigned int __user * args)
 {
 	int err;
-	unsigned int run = atomic_read(&g_bsrmon_run);
+	unsigned int run = atomic_read(&g_bsr_stats_mask);
 
 	err = copy_to_user(args, &run, sizeof(unsigned int));
 
 	if (err) {
-		bsr_err(146, BSR_LC_DRIVER, NO_OBJECT, "Failed to copy bsrmon_run due to failure to copy from user");
+		bsr_err(146, BSR_LC_DRIVER, NO_OBJECT, "Failed to copy the statistics mask to user space");
 		return err;
 	}
 	return 0;
@@ -135,7 +127,6 @@ static int bsr_set_bsrmon_run(unsigned int __user * args)
 
 
 
-// BSR-654
 static int bsr_set_debug_log_out_put_category(DEBUG_LOG_CATEGORY __user *bsr_dbg_log_ctgr)
 {
 	unsigned int previous = 0;
@@ -174,7 +165,6 @@ static int bsr_set_debug_log_out_put_category(DEBUG_LOG_CATEGORY __user *bsr_dbg
 	return err;
 }
 
-// BSR-764
 static int bsr_set_simul_perf_degrade(SIMULATION_PERF_DEGR __user * args)
 {
 	SIMULATION_PERF_DEGR simul_perf;
@@ -194,7 +184,7 @@ static int bsr_set_simul_perf_degrade(SIMULATION_PERF_DEGR __user * args)
 	return 0;
 }
 
-// BSR-1048 wrtie the received message in the bsr kernel log.
+// wrtie the received message in the bsr kernel log.
 LONG_PTR g_klog_last_time = 0;
 int g_skip_klog = 0;
 static long bsr_write_log(WRITE_KERNEL_LOG __user * args) 
@@ -268,7 +258,6 @@ static long bsr_write_log(WRITE_KERNEL_LOG __user * args)
 }
 
 
-// BSR-1072
 extern atomic_t g_forced_kernel_panic;
 extern atomic_t g_panic_occurrence_time;
 
@@ -285,7 +274,6 @@ static long bsr_panic(KERNEL_PANIC_INFO __user * args)
 	}
 	
 	if(in.force) {
-		// BSR-1073
 		size_t len = strlen(in.cert);
 		if (len > 1 && len < MAX_PANIC_CERT_BUF) {
 			if(0 == strcmp(in.cert, "forcedkernelpanic"))
@@ -300,7 +288,6 @@ static long bsr_panic(KERNEL_PANIC_INFO __user * args)
 	}
 	return 0;
 }
-// BSR-1039
 extern atomic_t g_hold_state_type;
 extern atomic_t g_hold_state;
 
@@ -383,8 +370,6 @@ long bsr_control_ioctl(struct file *filp, unsigned int cmd, unsigned long param)
 		err = bsr_set_minlog_lv((LOGGING_MIN_LV __user *)param);
 		break;
 	}
-// BSR-1052
-// BSR-1048
 	case IOCTL_MVOL_GET_BSR_LOG:
 	{
 		err = bsr_get_log((BSR_LOG __user *)param);
@@ -395,7 +380,6 @@ long bsr_control_ioctl(struct file *filp, unsigned int cmd, unsigned long param)
 		err = bsr_set_log_max_count((unsigned int __user *)param);
 		break;
 	}
-	// BSR-654
 	case IOCTL_MVOL_SET_DEBUG_LOG_CATEGORY:
 	{
 		err = bsr_set_debug_log_out_put_category((DEBUG_LOG_CATEGORY __user *)param);
@@ -406,37 +390,31 @@ long bsr_control_ioctl(struct file *filp, unsigned int cmd, unsigned long param)
 		err = bsr_set_handler_use((HANDLER_INFO __user *)param);
 		break;
 	}
-	// BSR-740
-	case IOCTL_MVOL_SET_BSRMON_RUN:
+	case IOCTL_MVOL_SET_STATS_MASK:
 	{
-		err = bsr_set_bsrmon_run((unsigned int __user *)param);
+		err = bsr_set_stats_mask((unsigned int __user *)param);
 		break;
 	}
-	// BSR-741
-	case IOCTL_MVOL_GET_BSRMON_RUN:
+	case IOCTL_MVOL_GET_STATS_MASK:
 	{
-		err = bsr_get_bsrmon_run((unsigned int __user *)param);
+		err = bsr_get_stats_mask((unsigned int __user *)param);
 		break;
 	}
-	// BSR-764
 	case IOCTL_MVOL_SET_SIMUL_PERF_DEGR:
 	{
 		err = bsr_set_simul_perf_degrade((SIMULATION_PERF_DEGR __user *)param);
 		break;
 	}
-	// BSR-1048
 	case IOCTL_MVOL_WRITE_LOG:
 	{
 		err = bsr_write_log((WRITE_KERNEL_LOG __user *)param);
 		break;
 	}
-	// BSR-1072
 	case IOCTL_MVOL_BSR_PANIC:
 	{
 		err = bsr_panic((KERNEL_PANIC_INFO __user *)param);
 		break;
 	}
-	// BSR-1039
 	case IOCTL_MVOL_HOLD_STATE:
 	{
 		err = bsr_hold_state((HOLD_STATE __user *)param);
@@ -447,7 +425,6 @@ long bsr_control_ioctl(struct file *filp, unsigned int cmd, unsigned long param)
 		err = bsr_fake_al_used((int __user *)param);
 		break;
 	}
-	// BSR-1112
 	case IOCTL_MVOL_LOG_PATH_CHANGED:
 	{
 		gLogBuf.path_changed = 1;
@@ -459,7 +436,6 @@ long bsr_control_ioctl(struct file *filp, unsigned int cmd, unsigned long param)
 	return err;
 }
 
-// BSR-597
 // based on linux/fs/namei.c - do_renameat2()
 int bsr_file_rename(const char *file_path, const char *oldname, const char *newname)
 {
@@ -494,7 +470,7 @@ int bsr_file_rename(const char *file_path, const char *oldname, const char *newn
 	trap = lock_rename(new_dir, old_dir);
 
 	// get old file dentry
-	old_dentry = lookup_one_len(oldname, old_path.dentry, strlen(oldname));
+	old_dentry = bsr_lookup_one_len(oldname, old_path.dentry, strlen(oldname));
 
 	if (IS_ERR(old_dentry)) {
 		err = PTR_ERR(old_dentry);
@@ -502,7 +478,7 @@ int bsr_file_rename(const char *file_path, const char *oldname, const char *newn
 	}
 
 	// get new file dentry
-	new_dentry = lookup_one_len(newname, new_path.dentry, strlen(newname));
+	new_dentry = bsr_lookup_one_len(newname, new_path.dentry, strlen(newname));
 	if (IS_ERR(new_dentry)) {
 		err = PTR_ERR(new_dentry);
 		goto exit4;
@@ -551,7 +527,6 @@ exit:
 	return err;
 }
 
-// BSR-597
 // based on linux/fs/namei.c - do_unlinkat()
 int bsr_file_remove(const char * file_path, const char *filename)
 {
@@ -573,7 +548,7 @@ int bsr_file_remove(const char * file_path, const char *filename)
 	bsr_inode_lock_nested(parent.dentry->d_inode, I_MUTEX_PARENT);
 
 	// get file dentry
-	dentry = lookup_one_len(filename, parent.dentry, strlen(filename));
+	dentry = bsr_lookup_one_len(filename, parent.dentry, strlen(filename));
 	err = PTR_ERR(dentry);
 	if (!IS_ERR(dentry)) {
 		if (parent.dentry->d_name.name[parent.dentry->d_name.len])
@@ -633,7 +608,7 @@ int printdir(void *buf, const char *name, int namelen, loff_t offset, u64 ino, u
 	int err = 0;
 	struct backup_file_list *r;
 	
-	// BSR-1238 "name" does not have "null" at the end of the string. copy it as a separate variable and use it.
+	// "name" does not have "null" at the end of the string. copy it as a separate variable and use it.
 	char *fileName = bsr_kmalloc(namelen + 1, GFP_ATOMIC, '');
 	if (!fileName) {
 		bsr_err(85, BSR_LC_MEMORY, NO_OBJECT, "Failed to print dir due to failure to failure to allocation file name size(%d)", namelen);
@@ -645,7 +620,7 @@ int printdir(void *buf, const char *name, int namelen, loff_t offset, u64 ino, u
 	
 	if (strncmp(fileName, BSR_LOG_FILE_NAME, namelen) == 0) {
 		bsr_kfree(fileName);
-		return 0;
+		goto out;
 	}
 	
 	if (strstr(fileName, BSR_LOG_BACKUP_FILE_NAME)) {
@@ -662,11 +637,15 @@ int printdir(void *buf, const char *name, int namelen, loff_t offset, u64 ino, u
 		bsr_kfree(fileName);	
 	}
 out:
+#if !defined(COMPAT_HAVE_DIR_CONTEXT_PARAMS) && defined(COMPAT_HAVE_DIR_CONTEXT_RETURN_BOOL)
+	return err == 0;
+#else
 	return err;
+#endif
 }
 
 
-// BSR-597 read dir file list
+// read dir file list
 int bsr_readdir(char * dir_path, struct backup_file_list * rlist)
 {
 	int err = 0;
@@ -695,28 +674,43 @@ int bsr_readdir(char * dir_path, struct backup_file_list * rlist)
 }
 
 
-// BSR-610
 // based on linux/fs/namei.c - do_mkdirat()
 long bsr_mkdir(const char *pathname, umode_t mode)
 {
 	struct dentry *dentry;
 	int err;
-#ifdef COMPAT_HAVE_KERN_PATH_CREATE
+#if defined(COMPAT_HAVE_KERN_PATH_CREATE) || defined(COMPAT_HAVE_START_CREATING_PATH)
 	struct path path;
+#ifdef COMPAT_HAVE_START_CREATING_PATH
+	dentry = start_creating_path(AT_FDCWD, pathname, &path, LOOKUP_DIRECTORY);
+#else
 	dentry = kern_path_create(AT_FDCWD, pathname, &path, LOOKUP_DIRECTORY);
-	if (IS_ERR(dentry)) 
+#endif
+	if (IS_ERR(dentry))
 		return PTR_ERR(dentry);
-#ifdef COMPAT_VFS_MKDIR_HAS_NS_PARAMS
-	err = vfs_mkdir(&init_user_ns, d_inode(path.dentry), dentry, mode);
+#ifdef COMPAT_VFS_MKDIR_RETURNS_DENTRY
+	/* vfs_mkdir may replace or consume the original dentry. */
+	dentry =
 #else
-// BSR-1360
-#ifdef COMPAT_VFS_MKDIR_HAS_MNT_IDMAP
-	err = vfs_mkdir(&nop_mnt_idmap, d_inode(path.dentry), dentry, mode);
+	err =
+#endif
+#ifdef COMPAT_VFS_MKDIR_HAS_DELEGATED_INODE
+		vfs_mkdir(&nop_mnt_idmap, d_inode(path.dentry), dentry, mode, NULL);
+#elif defined(COMPAT_VFS_MKDIR_HAS_NS_PARAMS)
+		vfs_mkdir(&init_user_ns, d_inode(path.dentry), dentry, mode);
+#elif defined(COMPAT_VFS_MKDIR_HAS_MNT_IDMAP)
+		vfs_mkdir(&nop_mnt_idmap, d_inode(path.dentry), dentry, mode);
 #else
-	err = vfs_mkdir(d_inode(path.dentry), dentry, mode);
+		vfs_mkdir(d_inode(path.dentry), dentry, mode);
 #endif
+#ifdef COMPAT_VFS_MKDIR_RETURNS_DENTRY
+	err = IS_ERR(dentry) ? PTR_ERR(dentry) : 0;
 #endif
+#ifdef COMPAT_HAVE_START_CREATING_PATH
+	end_creating_path(&path, dentry);
+#else
 	done_path_create(&path, dentry);
+#endif
 #else // old kernel (version < 3.1)
 	struct nameidata nd;
 	err = path_lookup(pathname, LOOKUP_PARENT, &nd);
@@ -737,7 +731,7 @@ long bsr_mkdir(const char *pathname, umode_t mode)
 }
 
 
-// BSR-584 reading /etc/bsr.d/.XXX file
+// reading /etc/bsr.d/.XXX file
 char *__read_reg_file(char *file_path)
 {	
 	struct file *fd = NULL;
@@ -759,7 +753,7 @@ char *__read_reg_file(char *file_path)
 	if (filesize <= 0)
 		goto failed;
 
-	// BSR-778 fix debuglog_category file read error due to incorrect buffer size allocation
+	// fix debuglog_category file read error due to incorrect buffer size allocation
 	buffer = bsr_kmalloc(filesize + 1, GFP_ATOMIC|__GFP_NOWARN, '');
 
 	memset(buffer, 0, filesize + 1);

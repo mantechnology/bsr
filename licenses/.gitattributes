@@ -1,0 +1,3 @@
+# Preserve upstream license texts and source archives byte for byte.
+* -text
+sources/* -text

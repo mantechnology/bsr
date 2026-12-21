@@ -43,7 +43,7 @@
 #endif
 #endif
 
-//#define _WIN32_CHECK_PARTITION_STYLE // DW-1495
+//#define _WIN32_CHECK_PARTITION_STYLE
 
 NTSTATUS
 GetDeviceName( PDEVICE_OBJECT DeviceObject, PWCHAR Buffer, ULONG BufferLength )
@@ -107,11 +107,10 @@ NTSTATUS FsctlFlushDismountVolume(unsigned int minor, bool bFlush)
 
 	RtlUnicodeStringInit(&device_name, pvext->PhysicalDeviceName);
 	
-	// DW-1587
 	// there is no other way to check if there is volume mounted.
 	// So 28175 warning disabled.
 #pragma warning (disable: 28175)
-	// DW-1303 No dismount for already dismounted volume
+	// No dismount for already dismounted volume
 	if (pvext->PhysicalDeviceObject && pvext->PhysicalDeviceObject->Vpb) {
 		if (!(pvext->PhysicalDeviceObject->Vpb->Flags & VPB_MOUNTED)) {
 			bsr_info(15, BSR_LC_VOLUME, NO_OBJECT,"No dismount. volume(%wZ) already dismounted", &device_name);
@@ -218,11 +217,10 @@ NTSTATUS FsctlLockVolume(unsigned int minor)
 
     RtlUnicodeStringInit(&device_name, pvext->PhysicalDeviceName);
 
-	// DW-1587
 	// there is no other way to check if there is volume mounted.
 	// So 28175 warning disabled.
 #pragma warning (disable: 28175)
-	// DW-1303 No lock for already dismounted volume
+	// No lock for already dismounted volume
 	if (pvext->PhysicalDeviceObject && pvext->PhysicalDeviceObject->Vpb) {
 		if (!(pvext->PhysicalDeviceObject->Vpb->Flags & VPB_MOUNTED)) {
 			bsr_info(20, BSR_LC_VOLUME, NO_OBJECT,"No lock. volume(%wZ) already dismounted", &device_name);
@@ -255,7 +253,7 @@ NTSTATUS FsctlLockVolume(unsigned int minor)
         }
 
 		bsr_info(65, BSR_LC_VOLUME, NO_OBJECT, "try lock volume(%wZ)", &device_name);
-		// DW-2149 only one attempt to acquire volume lock is made only once.
+		// only one attempt to acquire volume lock is made only once.
         status = ZwFsControlFile(hFile, 0, 0, 0, &StatusBlock, FSCTL_LOCK_VOLUME, 0, 0, 0, 0);            
 
         if (!NT_SUCCESS(status)) {
@@ -463,7 +461,6 @@ HANDLE GetVolumeHandleFromDeviceMinor(unsigned int minor)
 			0);
 
 		if (!NT_SUCCESS(status)) {
-			// BSR-1045
 			bsr_err(30, BSR_LC_VOLUME, NO_OBJECT, "Failed to get volume handle from device minor(%u) due to failue to create file for %wZ. status(0x%x)", minor, &usPath, status);
 			return NULL;
 		}
@@ -489,7 +486,7 @@ USHORT GetFileSystemTypeWithHandle(HANDLE hVolume, bool *retry)
 	
 	status = ZwFsControlFile(hVolume, NULL, NULL, NULL, &iostatus, FSCTL_FILESYSTEM_GET_STATISTICS, NULL, 0, &fss, sizeof(fss));
 
-    // DW-2015 set the retry when STATUS_INVALID_PARAMETER.
+    // set the retry when STATUS_INVALID_PARAMETER.
 	if (iostatus.Status == STATUS_INVALID_PARAMETER) {
 		*retry = true;
 	}
@@ -609,7 +606,6 @@ int GetClusterInfoWithVolumeHandle(HANDLE hVolume, PULONGLONG pullTotalCluster, 
 	return bRet;
 }
 
-// DW-1317
 /*   makes volume to be read-only. there will be no write at all when mounted, also any write operation to this volume will be failed. (0xC00000A2 : STATUS_MEDIA_WRITE_PROTECTED)
    be sure that bsr must not go sync target before clearing read-only attribute.
    for mounted read-only volume, write operation would come up as soon as read-only attribute is cleared.
@@ -667,7 +663,7 @@ bool ChangeVolumeReadonly(unsigned int minor, bool set)
 		vsgai.GptAttributes = vggai.GptAttributes;
 		
 #ifdef  _WIN32_CHECK_PARTITION_STYLE
-		// DW-1495 Make sure the disk is the disk is MBR and GPT and specify another argument. 
+		// Make sure the disk is the disk is MBR and GPT and specify another argument.
 		 * If you are using only GPT disks, att_mod_mutex is not required and can be removed later. 
 		 */ 
 		PARTITION_INFORMATION_EX	partInfoEx;
@@ -754,7 +750,7 @@ retry:
 				
 		ret =  GetClusterInfoWithVolumeHandle(hVolume, pullTotalCluster, pulBytesPerCluster);
         if (0 != ret) {
-            // DW-2015 if the STATUS_INVALID_PARAMETER condition is received when using the handle, retries up to RETRY_MAX_COUNT(10).
+            // if the STATUS_INVALID_PARAMETER condition is received when using the handle, retries up to RETRY_MAX_COUNT(10).
 			if (ret == -EAGAIN && rtc < RETRY_MAX_COUNT) {
 				if (NULL != hVolume){
 					ZwClose(hVolume);
@@ -1327,7 +1323,6 @@ int initRegistry(__in PUNICODE_STRING RegPath_unicode)
 		proc_details = 1;
 	}
 #endif
-    // BSR-1431
     status = GetRegistryValue(L"boot_not_completed", &ulLength, (UCHAR*)&aucTemp, RegPath_unicode);
     if (status == STATUS_SUCCESS) {
         UNICODE_STRING valuekey;
@@ -1385,7 +1380,7 @@ int initRegistry(__in PUNICODE_STRING RegPath_unicode)
 	}
 	Set_log_lv(log_level);
 
-	// BSR-654 set debug log out put category
+	// set debug log out put category
 	int debug_log_category_enable = DEBUG_LOG_OUT_PUT_CATEGORY_DEFAULT;
 	status = GetRegistryValue(DEBUG_LOG_CATEGORY_REG_VALUE_NAME, &ulLength, (UCHAR*)&aucTemp, RegPath_unicode);
 	if (status == STATUS_SUCCESS){
@@ -1449,21 +1444,20 @@ int initRegistry(__in PUNICODE_STRING RegPath_unicode)
 
     status = GetRegistryValue(L"bsrmon_run", &ulLength, (UCHAR*) &aucTemp, RegPath_unicode);
 	if (status == STATUS_SUCCESS) {
-        // BSR-1138
     	if (*(int*)aucTemp > 0) {
             status = GetRegistryValue(L"bsrmon_types", &ulLength, (UCHAR*) &aucTemp, RegPath_unicode);
             if (status == STATUS_SUCCESS)
-                atomic_set(&g_bsrmon_run, *(int*) aucTemp);
+                atomic_set(&g_bsr_stats_mask, *(int*) aucTemp);
             else
-                atomic_set(&g_bsrmon_run, DEFAULT_BSRMON_TYPES);
+                atomic_set(&g_bsr_stats_mask, BSR_DEFAULT_STATS_MASK);
 
         } else {
-            atomic_set(&g_bsrmon_run, 0);
+            atomic_set(&g_bsr_stats_mask, 0);
         }
     		
 	}
 	else {
-		atomic_set(&g_bsrmon_run, DEFAULT_BSRMON_TYPES);
+		atomic_set(&g_bsr_stats_mask, BSR_DEFAULT_STATS_MASK);
 	}
 
 	// set ver
@@ -1484,7 +1478,7 @@ int initRegistry(__in PUNICODE_STRING RegPath_unicode)
 	return 0;
 }
 
-// DW-1327 notifies callback object with given name and parameter.
+// notifies callback object with given name and parameter.
 NTSTATUS NotifyCallbackObject(PWSTR pszCallbackName, PVOID pParam)
 {
 	NTSTATUS status = STATUS_UNSUCCESSFUL;
@@ -1511,7 +1505,7 @@ NTSTATUS NotifyCallbackObject(PWSTR pszCallbackName, PVOID pParam)
 	return status;
 }
 
-// DW-1327 notifies callback object of bsrlock, this routine is used to block or allow I/O by bsrlock.
+// notifies callback object of bsrlock, this routine is used to block or allow I/O by bsrlock.
 NTSTATUS SetBsrlockIoBlock(PVOLUME_EXTENSION pVolumeExtension, bool bBlock)
 {
 	NTSTATUS status = STATUS_UNSUCCESSFUL;

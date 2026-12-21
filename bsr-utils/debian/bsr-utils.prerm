@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# BSR-971 stop bsr services and remove modules before uninstall
+# stop bsr services and remove modules before uninstall
 
 . /usr/share/debconf/confmodule
 

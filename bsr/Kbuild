@@ -7,16 +7,14 @@ LINUXINCLUDE := -I$(src) -I$(src)/../bsr-headers $(LINUXINCLUDE)
 # Files in the standard include directories take precendence over files
 # in the bsr-kernel-compat directory.
 #
-# Add -I$(src) to EXTRA_CFLAGS again: some (rhel5, maybe other) kbuild does not
+# Add -I$(src) to ccflags-y again: some (rhel5, maybe other) kbuild does not
 # yet use LINUXINCLUDE like we expect it to ;( fortunately it does not contain
 # in-tree bsr either yet, so precedence of include files is not important.
 #
-# override: we absolutely need this, even if EXTRA_CFLAGS originates from make
-# command line or environment
-override EXTRA_CFLAGS += -I$(src) -I$(src)/bsr-kernel-compat
+bsr_ccflags += -I$(src) -I$(src)/bsr-kernel-compat
 
-# BSR-389 add for linux
-override EXTRA_CFLAGS += -D_LIN
+# add for linux
+bsr_ccflags += -D_LIN
 
 # The augmented rbtree helper functions are not exported at least until kernel
 # version 2.6.38-rc2.
@@ -24,21 +22,32 @@ ifeq ($(shell grep -e '\<rb_augment_insert\>' \
 		   -e '\<rb_augment_erase_begin\>' \
 		   -e '\<rb_augment_erase_end\>' \
 		   $(objtree)/Module.symvers | wc -l),3)
-override EXTRA_CFLAGS += -DAUGMENTED_RBTREE_SYMBOLS_EXPORTED
+bsr_ccflags += -DAUGMENTED_RBTREE_SYMBOLS_EXPORTED
 endif
 
 ifeq ($(shell grep -e '\<idr_get_next\>' \
 		   $(objtree)/Module.symvers | wc -l),1)
-override EXTRA_CFLAGS += -DIDR_GET_NEXT_EXPORTED
+bsr_ccflags += -DIDR_GET_NEXT_EXPORTED
 else
 compat_objs += bsr-kernel-compat/idr.o
 endif
 
 ifeq ($(shell grep -e '\<blkdev_issue_zeroout\>' \
 		   $(objtree)/Module.symvers | wc -l),1)
-override EXTRA_CFLAGS += -DBLKDEV_ISSUE_ZEROOUT_EXPORTED
+bsr_ccflags += -DBLKDEV_ISSUE_ZEROOUT_EXPORTED
 else
 compat_objs += bsr-kernel-compat/blkdev_issue_zeroout.o
+endif
+
+# A declaration-only compat probe cannot determine module symbol exports.
+ifeq ($(shell grep -e '\<sk_net_refcnt_upgrade\>' \
+		   $(objtree)/Module.symvers | wc -l),1)
+bsr_ccflags += -DSK_NET_REFCNT_UPGRADE_EXPORTED
+endif
+
+ifeq ($(shell grep -e '\<net_passive_dec\>' \
+		   $(objtree)/Module.symvers | wc -l),1)
+bsr_ccflags += -DNET_PASSIVE_DEC_EXPORTED
 endif
 
 compat_objs += bsr-kernel-compat/bsr_wrappers.o
@@ -63,8 +72,19 @@ bsr-y += bsr_ring.o
 bsr-y += bsr_log.o
 
 ifndef DISABLE_KREF_DEBUGGING_HERE
-      override EXTRA_CFLAGS += -DCONFIG_KREF_DEBUG
+      bsr_ccflags += -DCONFIG_KREF_DEBUG
       bsr-y += kref_debug.o bsr_kref_debug.o
+endif
+
+# Linux 7 uses ccflags-y only; legacy Kbuild still uses EXTRA_CFLAGS.
+# Keep caller flags separate; only BSR's idempotent -I/-D flags may repeat.
+override EXTRA_CFLAGS += $(bsr_ccflags)
+# Preserve ordinary Kbuild additions unless the caller requires override.
+ifneq ($(filter command% override,$(origin ccflags-y)),)
+# These origins suppress the legacy EXTRA_CFLAGS append in Makefile.lib.
+override ccflags-y += $(EXTRA_CFLAGS)
+else
+ccflags-y += $(bsr_ccflags)
 endif
 
 $(addprefix $(obj)/,$(bsr-y)): $(obj)/compat.h
@@ -92,7 +112,6 @@ $(obj)/.compat_test.%.result: $(src)/bsr-kernel-compat/tests/%.c $(COMPAT_FORCE)
 	$(call cmd,compat_test_result)
 
 quiet_cmd_compat_test_result = COMPAT $*
-# BSR-1360
 cmd_compat_test_result = \
     var=`echo COMPAT_$* | tr -- -a-z _A-Z | tr -dc A-Z0-9_` ; \
     if echo $(c_flags) | grep -q "KBUILD_MODNAME"; then \

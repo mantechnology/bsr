@@ -10,7 +10,6 @@
 atomic_t g_eventlog_lv_min = ATOMIC_INIT(LOG_LV_DEFAULT_EVENTLOG);
 atomic_t g_dbglog_lv_min = ATOMIC_INIT(LOG_LV_DEFAULT_DBG);
 
-// BSR-579
 atomic_t g_log_file_max_count = ATOMIC_INIT(LOG_FILE_COUNT_DEFAULT);
 
 #ifdef _LIN
@@ -60,7 +59,6 @@ void save_to_system_event(char * buf, int length, int level_index)
 extern wait_queue_head_t g_log_consume_wait;
 
 #ifdef _WIN
-// BSR-648
 void __printk(const char * func, int index, int level, int category, const char * format, ...)
 #else
 void __printk(const char * func, int index, const char * level, int category, const char * format, ...)
@@ -69,14 +67,12 @@ void __printk(const char * func, int index, const char * level, int category, co
 	int ret = 0;
 	va_list args;
 	char* buf = NULL;
-	// BSR-583
 	char* logbuf = NULL;
 	int length = 0;
 	char *ebuf = NULL;
 	int elength = 0;
 	LONGLONG logcnt = 0;
 #ifdef _WIN
-	// BSR-648
 	int level_index = level;
 #else
 	int level_index = level[1]  - '0';
@@ -84,7 +80,6 @@ void __printk(const char * func, int index, const char * level, int category, co
 	int printLevel = 0;
 	bool bEventLog = false;
 	bool bDbgLog = false;
-	// BSR-583
 	bool bMissing = false;
 	char missingLog[MAX_BSR_MISSING_BUF];
 #ifdef _WIN
@@ -97,7 +92,6 @@ void __printk(const char * func, int index, const char * level, int category, co
 	LONGLONG	totallogcnt = 0;
 	long 		offset = 0;
 #ifdef _WIN
-	// BSR-648
 	if (level == -1)
 		level_index = format[1] - '0';
 #endif
@@ -110,20 +104,19 @@ void __printk(const char * func, int index, const char * level, int category, co
 	if (level_index <= atomic_read(&g_dbglog_lv_min))
 		bDbgLog = true;
 
-	// BSR-654 If the log level is debug, the log is output only when it is a set category.
+	// If the log level is debug, the log is output only when it is a set category.
 	if (level_index == KERN_DEBUG_NUM && 
 		!(atomic_read(&g_debug_output_category) & (1 << category)))
 		return;
 
-	// DW-2034 if only eventlogs are to be recorded, they are not recorded in the log buffer.
+	// if only eventlogs are to be recorded, they are not recorded in the log buffer.
 	if (bDbgLog) {
-		// BSR-578 it should not be produced when it is not consumed thread.
+		// it should not be produced when it is not consumed thread.
 		if (g_consumer_state == RUNNING) {
 			bool is_acquire = bsr_idx_ring_acquire(&gLogBuf.h, &logcnt);
 			if (gLogBuf.h.r_idx.has_consumer) {
 				if (is_acquire) {
 					atomic_set64(&gLogCnt, logcnt);
-					// BSR-583 
 					if (atomic_read64(&gLogBuf.missing_count)) {
 #ifdef _WIN
 						RtlZeroMemory(missingLog, MAX_BSR_MISSING_BUF);
@@ -138,9 +131,7 @@ void __printk(const char * func, int index, const char * level, int category, co
 					}
 				}
 				else {
-					// BSR-583 
 					atomic_inc_return64(&gLogBuf.missing_count);
-					// BSR-583 
 					if (bEventLog)
 						goto eventlog;
 					else
@@ -148,7 +139,7 @@ void __printk(const char * func, int index, const char * level, int category, co
 				}
 			}
 			else {
-				// BSR-578 consumer thread started but actual consumption did not start
+				// consumer thread started but actual consumption did not start
 				logcnt = atomic_inc_return64(&gLogCnt);
 				if (logcnt >= LOGBUF_MAXCNT) {
 					atomic_set64(&gLogCnt, 0);
@@ -157,7 +148,6 @@ void __printk(const char * func, int index, const char * level, int category, co
 			}
 		}
 		else {
-			// BSR-578
 			logcnt = atomic_inc_return64(&gLogCnt);
 			if (logcnt >= LOGBUF_MAXCNT) {
 				atomic_set64(&gLogCnt, 0);
@@ -165,17 +155,14 @@ void __printk(const char * func, int index, const char * level, int category, co
 			}
 		}
 
-		// BSR-583
 		buf = ((char*)gLogBuf.b + (logcnt * (MAX_BSRLOG_BUF + IDX_OPTION_LENGTH)));
 		totallogcnt = atomic_inc_return64(&gLogBuf.h.total_count);
 
 #ifdef _WIN
-		// BSR-583
 		RtlZeroMemory(buf, MAX_BSRLOG_BUF + IDX_OPTION_LENGTH);
 #else
 		memset(buf, 0, MAX_BSRLOG_BUF + IDX_OPTION_LENGTH);
 #endif
-		// BSR-583
 		logbuf = buf + IDX_OPTION_LENGTH;
 		//#define TOTALCNT_OFFSET	(9)
 		//#define TIME_OFFSET		(TOTALCNT_OFFSET+24)	//"00001234 08/02/2016 13:24:13.123 "
@@ -183,13 +170,12 @@ void __printk(const char * func, int index, const char * level, int category, co
 #if (NTDDI_VERSION < NTDDI_WIN8)
 		KeQuerySystemTime(&systemTime);
 #else
-		// BSR-38 if the current version is equal to or higher than NTDDI_WIN8, call KeQuerySystemTimePrecise().
+		// if the current version is equal to or higher than NTDDI_WIN8, call KeQuerySystemTimePrecise().
 		KeQuerySystemTimePrecise(&systemTime);
 #endif
 	    ExSystemTimeToLocalTime(&systemTime, &localTime);
 	    RtlTimeToTimeFields(&localTime, &timeFields);
 
-		// BSR-583
 		offset = _snprintf(logbuf, MAX_BSRLOG_BUF - 1, "%08lld %02d/%02d/%04d %02d:%02d:%02d.%07d [%s] [%s:%u] ",
 											totallogcnt,
 											timeFields.Month,
@@ -198,12 +184,10 @@ void __printk(const char * func, int index, const char * level, int category, co
 											timeFields.Hour,
 											timeFields.Minute,
 											timeFields.Second,
-											// BSR-38 mark up to 100 nanoseconds.
+											// mark up to 100 nanoseconds.
 											(systemTime.QuadPart % 10000000),
 											func,
-											// BSR-648
 											__log_category_names[category],
-											// BSR-650
 											index);
 
 #else // _LIN
@@ -218,12 +202,10 @@ void __printk(const char * func, int index, const char * level, int category, co
 										tm.tm_hour,
 										tm.tm_min,
 										tm.tm_sec,
-										// BSR-38 mark up to 100 nanoseconds.
+										// mark up to 100 nanoseconds.
 										(int)(ts.tv_nsec / 100),
 										func,
-										// BSR-648
 										__log_category_names[category],
-										// BSR-650
 										index);
 
 
@@ -245,25 +227,23 @@ void __printk(const char * func, int index, const char * level, int category, co
 			printLevel = DPFLTR_TRACE_LEVEL; memcpy(logbuf + offset, "bsr_unkn", LEVEL_OFFSET); break;
 		}
 
-		// BSR-583
 		if (!bMissing) {
 			va_start(args, format);
 #ifdef _WIN
-			// BSR-583
 			ret = _vsnprintf(logbuf + offset + LEVEL_OFFSET, MAX_BSRLOG_BUF - offset - LEVEL_OFFSET - 1, format, args); // BSR_DOC: improve vsnprintf 
-			// BSR-671 Apply line break according to the operating system
+			// Apply line break according to the operating system
 			if ((length + 2) <= MAX_BSRLOG_BUF)
 				memcpy(logbuf + strlen(logbuf), "\r\n", sizeof("\r\n"));
 #else // _LIN
 			ret = vsnprintf(logbuf + offset + LEVEL_OFFSET, MAX_BSRLOG_BUF - offset - LEVEL_OFFSET, format, args);
-			// BSR-671 Apply line break according to the operating system
+			// Apply line break according to the operating system
 			if ((length + 1) <= MAX_BSRLOG_BUF)
 				memcpy(logbuf + strlen(logbuf), "\n", sizeof("\n"));
 #endif
 			va_end(args);
 		}
 		else {
-			// BSR-583 missing log count output
+			// missing log count output
 #ifdef _WIN
 			_snprintf(logbuf + offset + LEVEL_OFFSET, MAX_BSRLOG_BUF - offset - LEVEL_OFFSET - 1, "%s\r\n", missingLog);
 #else // _LIN
@@ -279,11 +259,9 @@ void __printk(const char * func, int index, const char * level, int category, co
 #ifdef _WIN
 		DbgPrintEx(FLTR_COMPONENT, printLevel, logbuf);
 #endif
-		// BSE-112 it should not be produced when it is not consumed.
+		// it should not be produced when it is not consumed.
 		if (!bEventLog && g_consumer_state == RUNNING)  {
-			// BSR-583
 			bsr_idx_ring_commit(&gLogBuf.h, buf);
-			// BSR-1386
 			wake_up(&g_log_consume_wait);
 		}
 	}
@@ -296,22 +274,19 @@ void __printk(const char * func, int index, const char * level, int category, co
 
 eventlog:
 	if (bEventLog) {
-		// BSR-583
 		if (logbuf) {
 			ebuf = logbuf + offset + LEVEL_OFFSET;
 			elength = length - (offset + LEVEL_OFFSET);
-			// BSE-578 it should not be produced when it is not consumed.
+			// it should not be produced when it is not consumed.
 			if (g_consumer_state == RUNNING) {
-				// BSR-583
 				bsr_idx_ring_commit(&gLogBuf.h, buf);
-				// BSR-1386
 				wake_up(&g_log_consume_wait);
 			}
 		}
 		else {
 			char tbuf[MAX_BSRLOG_BUF] = {0,};
 
-			// DW-2034 log event logs only
+			// log event logs only
 			va_start(args, format);
 #ifdef _WIN
 			ret = _vsnprintf(tbuf, MAX_BSRLOG_BUF - 1, format, args); 
@@ -330,7 +305,7 @@ eventlog:
 			elength = length;
 		}
 
-		// DW-2066 outputs shall be for object information and message only
+		// outputs shall be for object information and message only
 #ifdef _WIN
 		save_to_system_event(ebuf, elength, level_index);
 #else
@@ -368,7 +343,7 @@ static USHORT getStackFrames(PVOID *frames)
 		return 0;
 	}
 #elif defined(CONFIG_STACKTRACE) // _LIN
-	// BSR-219 oos log linux porting
+	// oos log linux porting
 #ifdef COMPAT_HAVE_STRUCT_STACK_TRACE
 	trace.nr_entries = 0;
 	trace.skip = 1; /* skip the last entries */
@@ -383,7 +358,7 @@ static USHORT getStackFrames(PVOID *frames)
 	return usCaptured;	
 }
 
-// DW-1153 Write Out-of-sync trace specific log. it includes stack frame.
+// Write Out-of-sync trace specific log. it includes stack frame.
 void WriteOOSTraceLog(int bitmap_index, ULONG_PTR startBit, ULONG_PTR endBit, ULONG_PTR bitsCount, unsigned int mode)
 {
 	PVOID* stackFrames = NULL;

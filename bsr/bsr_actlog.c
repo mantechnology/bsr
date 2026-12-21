@@ -121,7 +121,7 @@ void *bsr_md_get_buffer(struct bsr_device *device, const char *intent)
 	int r;
 	long t = 0;
 
-	// DW-1961 Measure how long the metadisk waits for use
+	// Measure how long the metadisk waits for use
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		device->md_io.prepare_ts = timestamp();
 
@@ -225,7 +225,7 @@ static int _bsr_md_sync_page_io(struct bsr_device *device,
 	bio_get(bio); /* one bio_put() is in the completion handler */
 	atomic_inc(&device->md_io.in_use); /* bsr_md_put_buffer() is in the completion handler */
 
-	// DW-1961 Save timestamp for IO latency measurement
+	// Save timestamp for IO latency measurement
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		device->md_io.io_request_ts = timestamp();
 
@@ -248,7 +248,7 @@ static int _bsr_md_sync_page_io(struct bsr_device *device,
 
 	wait_until_done_or_force_detached(device, bdev, &device->md_io.done);
 
-	// DW-1961 Calculate and Log IO Latency
+	// Calculate and Log IO Latency
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY)) {
 		device->md_io.io_complete_ts = timestamp();
 		bsr_debug(1, BSR_LC_LATENCY, device, "md IO latency : type(%s) prepare(%lldus) disk io(%lldus)",
@@ -260,7 +260,7 @@ static int _bsr_md_sync_page_io(struct bsr_device *device,
 	err = device->md_io.error;
 #ifdef _WIN
     if(err == STATUS_NO_SUCH_DEVICE) {
-		// DW-1396 referencing bio causes BSOD as long as bio has already been freed once it's been submitted, we don't need volume device name which is already removed also.
+		// referencing bio causes BSOD as long as bio has already been freed once it's been submitted, we don't need volume device name which is already removed also.
         bsr_err(18, BSR_LC_IO, device, "Failed to I/O due to the meta volume could not be found");
         return err;
     }
@@ -339,7 +339,7 @@ find_active_resync_extent(struct get_activity_log_ref_ctx *al_ctx)
 	for_each_peer_device_rcu(peer_device, al_ctx->device) {
 		if (peer_device == NULL)
 			goto out;
-		// DW-1601 If greater than 112, remove act_log and resync_lru associations
+		// If greater than 112, remove act_log and resync_lru associations
 #ifdef SPLIT_REQUEST_RESYNC
 		if (peer_device->connection->agreed_pro_version <= 112) 
 #endif
@@ -384,7 +384,7 @@ set_bme_priority(struct get_activity_log_ref_ctx *al_ctx)
 
 	rcu_read_lock();
 	for_each_peer_device_rcu(peer_device, al_ctx->device) {
-		// DW-1601 If greater than 112, remove act_log and resync_lru associations
+		// If greater than 112, remove act_log and resync_lru associations
 #ifdef SPLIT_REQUEST_RESYNC
 		if (peer_device->connection->agreed_pro_version <= 112)
 #endif
@@ -505,7 +505,7 @@ static int __al_write_transaction(struct bsr_device *device, struct al_transacti
 	unsigned short i;
 	ktime_t start_kt = ns_to_ktime(0);
 
-	if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_REQUEST))
+	if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_REQUEST))
 		start_kt = ktime_get();
 
 	memset(buffer, 0, sizeof(*buffer));
@@ -531,7 +531,7 @@ static int __al_write_transaction(struct bsr_device *device, struct al_transacti
 	BUG_ON_UINT16_OVER(e->lc_index);
 #endif
 #ifdef _WIN64
-	// DW-1918 the value of lc_new_number MAX should be verified by UINT32.
+	// the value of lc_new_number MAX should be verified by UINT32.
 	BUG_ON_UINT32_OVER(e->lc_new_number);
 #endif
 		buffer->update_slot_nr[i] = cpu_to_be16((u16)e->lc_index);
@@ -602,7 +602,7 @@ static int __al_write_transaction(struct bsr_device *device, struct al_transacti
 				if (ktime_to_ms(start_kt))
 					atomic_inc(&device->al_updates_cnt);
 			}
-			// BSR-764 delay active log commit
+			// delay active log commit
 			if (g_simul_perf.flag && g_simul_perf.type == SIMUL_PERF_DELAY_TYPE2)
 				force_delay(g_simul_perf.delay_time);
 			
@@ -801,7 +801,7 @@ int bsr_al_begin_io_nonblock(struct bsr_device *device, struct bsr_interval *i)
 #endif
 	nr_al_extents = 1 + last - first; /* worst case: all touched extends are cold. */
 
-	// DW-1513 If the used value is greater than nr_elements, set available_update_slots to 0.
+	// If the used value is greater than nr_elements, set available_update_slots to 0.
 	if (al->nr_elements < (al->used + atomic_read(&g_fake_al_used)))	{
 		available_update_slots = 0;
 		bsr_warn(19, BSR_LC_LRU, device, "No update slot is available");
@@ -824,19 +824,19 @@ int bsr_al_begin_io_nonblock(struct bsr_device *device, struct bsr_interval *i)
 		 * or requests to "cold" extents could be starved. */
 		if (!al->pending_changes) {
 			set_bit(__LC_STARVING, &device->act_log->flags);
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))
 				device->e_al_starving++;
 		}
 
-		// DW-1945 fixup that Log debug logs when pending_changes are insufficient.
+		// fixup that Log debug logs when pending_changes are insufficient.
 		// because insufficient of slots for pending_changes can occur frequently.
 		if (al->max_pending_changes - al->pending_changes < nr_al_extents) {
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))
 				device->e_al_pending++;
 			bsr_dbg(device, "insufficient al_extent slots for 'pending_changes' nr_al_extents:%llu pending:%u", (unsigned long long)nr_al_extents, al->pending_changes);
 		} 
 		else {
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))
 				device->e_al_used++;
 
 			bsr_debug(5, BSR_LC_LRU, device, "Insufficient activity log extent slots for used slot. slot(%llu) used(%u)", (unsigned long long)nr_al_extents, (al->used + atomic_read(&g_fake_al_used)));
@@ -852,18 +852,18 @@ int bsr_al_begin_io_nonblock(struct bsr_device *device, struct bsr_interval *i)
 			set_bme_priority(&al_ctx);
 			bsr_debug(28, BSR_LC_LRU, device, "active resync extent enr : %llu", (unsigned long long)enr);
 			if (al_ctx.wake_up) {
-				if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))
+				if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))
 					device->e_al_busy++;
 				return -EBUSY;
 			}
-			if (atomic_read(&g_bsrmon_run) & (1 << BSRMON_AL_STAT))
+			if (atomic_read(&g_bsr_stats_mask) & (1 << BSR_STATS_AL_STAT))
 				device->e_al_wouldblock++;
 			return -EWOULDBLOCK;
 		}
 	}
 
 
-	// DW-1513 At this point, LC_STARVING flag should be cleared. Otherwise, LOGIC BUG occurs.
+	// At this point, LC_STARVING flag should be cleared. Otherwise, LOGIC BUG occurs.
 	if (test_bit(__LC_STARVING, &device->act_log->flags)) {
 		clear_bit(__LC_STARVING, &device->act_log->flags);
 	}
@@ -946,7 +946,7 @@ void bsr_al_shrink(struct bsr_device *device)
 
 static bool extent_in_sync(struct bsr_peer_device *peer_device, unsigned int rs_enr)
 {
-	// DW-2096 send peer_in_sync to Ahead node.
+	// send peer_in_sync to Ahead node.
 	if (peer_device->repl_state[NOW] == L_ESTABLISHED || peer_device->repl_state[NOW] == L_AHEAD) {
 		if (bsr_bm_total_weight(peer_device) == 0)
 			return true;
@@ -968,7 +968,7 @@ static bool extent_in_sync(struct bsr_peer_device *peer_device, unsigned int rs_
 
 		return rv;
 	}
-	// DW-955 Need to send peer_in_sync to PausedSyncTarget and UpToDate node.
+	// Need to send peer_in_sync to PausedSyncTarget and UpToDate node.
 	else if (peer_device->repl_state[NOW] == L_PAUSED_SYNC_T) {
 		if (peer_device->disk_state[NOW] == D_UP_TO_DATE)
 			return true;
@@ -1175,10 +1175,10 @@ static bool update_rs_extent(struct bsr_peer_device *peer_device,
 		/* no race, we are within the al_lock! */
 
 		if (ext->rs_left <= ext->rs_failed) {
-			// DW-1640 Node that are not synctarget or syncsource send P_PEERS_IN_SYNC packtet to synctarget, causing a disk inconsistency. 
+			// Node that are not synctarget or syncsource send P_PEERS_IN_SYNC packtet to synctarget, causing a disk inconsistency.
 			// Only sync source can send P_PEERS_IN_SYNC to peers. In BSR, it can be guaranteed that only primary is sync source. 
 			if (device->resource->role[NOW] == R_PRIMARY ||
-				// DW-1873 change P_PEERS_IN_SYNC send conditions
+				// change P_PEERS_IN_SYNC send conditions
 				is_sync_source(peer_device)) { //peer_device->repl_state[NOW] == L_SYNC_SOURCE){	
 				struct update_peers_work *upw;
 				upw = bsr_kmalloc(sizeof(*upw), GFP_ATOMIC | __GFP_NOWARN, '40SB');
@@ -1203,7 +1203,6 @@ static bool update_rs_extent(struct bsr_peer_device *peer_device,
 
 				ext->rs_failed = 0;
 				return true;
-			// DW-1640
 			}
 			else {
 				return true;
@@ -1234,7 +1233,7 @@ void bsr_advance_rs_marks(struct bsr_peer_device *peer_device, ULONG_PTR still_t
 			peer_device->rs_mark_left[next] = still_to_go;
 			peer_device->rs_last_mark = next;
 		}
-		// BSR-1125 notify sync progress
+		// notify sync progress
 		bsr_peer_device_post_work(peer_device, RS_PROGRESS_NOTIFY);
 	}
 }
@@ -1251,7 +1250,7 @@ static void maybe_schedule_on_disk_bitmap_update(struct bsr_peer_device *peer_de
 	if (rs_done) {
 		if (peer_device->connection->agreed_pro_version <= 95 ||
 			is_sync_target_state(peer_device, NOW)) {
-			// DW-1908 check for duplicate completion
+			// check for duplicate completion
 			if (test_bit(RS_DONE, &peer_device->flags))
 				return;
 			set_bit(RS_DONE, &peer_device->flags);
@@ -1268,7 +1267,6 @@ static void maybe_schedule_on_disk_bitmap_update(struct bsr_peer_device *peer_de
 	bsr_peer_device_post_work(peer_device, RS_PROGRESS);
 }
 
-// BSR-1547
 static int w_notify_oos_if_a_zero_or_not(struct bsr_work *w, int cancel) 
 {
 	struct peer_device_info peer_device_info;
@@ -1287,7 +1285,6 @@ static int w_notify_oos_if_a_zero_or_not(struct bsr_work *w, int cancel)
 	return 0;
 }
 
-// DW-844
 ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_device,
 		ULONG_PTR sbnr, ULONG_PTR ebnr,
 		update_sync_bits_mode mode, bool locked)
@@ -1301,7 +1298,6 @@ ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_devi
 	unsigned long flags = 0;
 	ULONG_PTR count = 0;
 	unsigned int cleared = 0;
-	// BSR-1470
 	ULONG_PTR bm_total = bsr_bm_total_weight(peer_device);
 	while (sbnr <= ebnr) {
 		/* set temporary boundary bit number to last bit number within
@@ -1324,12 +1320,12 @@ ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_devi
 			c = (int)bsr_bm_set_bits(device, bmi, sbnr, tbnr);
 
 		if (c) {
-#ifdef _WIN // DW-2174 if not locked, it acquires al_lock.
+#ifdef _WIN // if not locked, it acquires al_lock.
 			if (!locked)
 #endif
 				spin_lock_irqsave(&device->al_lock, flags);
 			cleared += update_rs_extent(peer_device, (unsigned int)BM_BIT_TO_EXT(sbnr), c, mode);
-#ifdef _WIN // DW-2174
+#ifdef _WIN
 			if (!locked)
 #endif
 				spin_unlock_irqrestore(&device->al_lock, flags);
@@ -1339,7 +1335,7 @@ ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_devi
 	}
 
 	if (count) {
-		// DW-1775 If not SET_OUT_OF_SYNC, check resync completion.
+		// If not SET_OUT_OF_SYNC, check resync completion.
 		if (mode != SET_OUT_OF_SYNC) {
 			ULONG_PTR still_to_go; bool rs_is_done;
 			if (mode == RECORD_RS_FAILED)
@@ -1350,7 +1346,7 @@ ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_devi
 
 #ifdef SPLIT_REQUEST_RESYNC
 			if (peer_device->connection->agreed_pro_version >= 113) {
-				// DW-2076 resync completion must be done on the only synctarget otherwise retry resync may not proceed.
+				// resync completion must be done on the only synctarget otherwise retry resync may not proceed.
 				if (rs_is_done && peer_device->repl_state[NOW] == L_SYNC_SOURCE) {
 					rs_is_done = false;
 				}
@@ -1364,10 +1360,9 @@ ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_devi
 			}
 		} 
 
-		// BSR-1470 forward "change peer-device" event in case of OOS trigger (new/release).
+		// forward "change peer-device" event in case of OOS trigger (new/release).
 		if((mode == SET_OUT_OF_SYNC && 0 == bm_total && bsr_bm_total_weight(peer_device)) ||
 			(mode == SET_IN_SYNC && bm_total && 0 == bsr_bm_total_weight(peer_device))) {
-			// BSR-1547
 			struct bsr_peer_device_work *w;
 			w = bsr_kmalloc(sizeof(*w), GFP_ATOMIC, 'W1SB');
 			if (w) {
@@ -1380,11 +1375,10 @@ ULONG_PTR update_sync_bits(const char* caller, struct bsr_peer_device *peer_devi
 		wake_up(&device->al_wait);
 	}
 	else {
-		// DW-1761 calls wake_up() to resolve the al_wait timeout when duplicate "SET_OUT_OF_SYNC"
+		// calls wake_up() to resolve the al_wait timeout when duplicate "SET_OUT_OF_SYNC"
 		if (peer_device->repl_state[NOW] == L_AHEAD && mode == SET_OUT_OF_SYNC) {
 			struct net_conf *nc;
 
-		// BSR-444
 #ifdef _WIN
 			unsigned char oldIrql_rLock = 0;
 
@@ -1432,7 +1426,7 @@ ULONG_PTR __bsr_change_sync(struct bsr_peer_device *peer_device, sector_t sector
 	sector_t esector, nr_sectors;
 
 	/* This would be an empty REQ_OP_FLUSH, be silent. */
-	// BSR-1162 fix unnecessary error log output when receiving ID_OUT_OF_SYNC_FINISHED
+	// fix unnecessary error log output when receiving ID_OUT_OF_SYNC_FINISHED
 	if ((mode == SET_OUT_OF_SYNC) && ((sector == ID_OUT_OF_SYNC_FINISHED) || (size == 0)))
 		return 0;
 
@@ -1447,7 +1441,7 @@ ULONG_PTR __bsr_change_sync(struct bsr_peer_device *peer_device, sector_t sector
 	}
 
 	if (!get_ldev(device)) {
-#ifdef _DEBUG_OOS // DW-1153 add error log
+#ifdef _DEBUG_OOS // add error log
 	if (bsr_ratelimit())
 		bsr_info(2, BSR_LC_BITMAP, device, "%s => Skipped to setup sync due to in %s state, sector(%llu), mode(%u)", caller, bsr_disk_str(device->disk_state[NOW]), sector, mode);
 #endif
@@ -1458,7 +1452,7 @@ ULONG_PTR __bsr_change_sync(struct bsr_peer_device *peer_device, sector_t sector
 	esector = sector + (size >> 9) - 1;
 
 	if (!expect(peer_device, sector < nr_sectors)) {
-#ifdef _DEBUG_OOS // DW-1153 add error log
+#ifdef _DEBUG_OOS // add error log
 		bsr_info(3, BSR_LC_BITMAP, peer_device, "%s => Skipped to setup sync mode(%d) due to unexpected error, The sector(%llu) is larger than the capacity(%llu).", caller, mode, sector, nr_sectors);
 #endif
 		goto out;
@@ -1472,9 +1466,9 @@ ULONG_PTR __bsr_change_sync(struct bsr_peer_device *peer_device, sector_t sector
 		/* Round up start sector, round down end sector.  We make sure
 		 * we only clear full, aligned, BM_BLOCK_SIZE blocks. */
 		if (unlikely(esector < BM_SECT_PER_BIT-1)) {
-			// DW-1153 add error log
+			// add error log
 #ifdef _DEBUG_OOS
-			// DW-1992 it is a normal operation, not an error, so it is output at the info level.
+			// it is a normal operation, not an error, so it is output at the info level.
 			bsr_debug(4, BSR_LC_BITMAP, peer_device, "%s => Skipped to setup sync due to smaller than bitmap bit size, sector(%llu) ~ sector(%llu)", caller, sector, esector);
 #endif
 			goto out;
@@ -1516,20 +1510,18 @@ bool bsr_set_all_out_of_sync(struct bsr_device *device, sector_t sector, int siz
  * @bits:	bit values to use by bitmap index
  * @mask:	bitmap indexes to modify (mask set)
  */
-// DW-1191 caller needs to determine the peers that oos has been set.
+// caller needs to determine the peers that oos has been set.
 unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector_t sector, int size,
 		   ULONG_PTR bits, ULONG_PTR mask)
 {
 	ULONG_PTR set_start, set_end, clear_start, clear_end;
 	sector_t esector, nr_sectors;
 
-	// DW-1191
 	unsigned long set_bits = 0;
 #ifdef _WIN
 	signed long flags;
 #endif
 	struct bsr_peer_device *peer_device;
-	// DW-1871
 	bool skip_clear = false;
 
 	if (size <= 0 || !IS_ALIGNED(size, 512)) {
@@ -1539,7 +1531,7 @@ unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector
 	}
 
 	if (!get_ldev(device)) {
-		// DW-1153 add error log
+		// add error log
 #ifdef _DEBUG_OOS
 		if (bsr_ratelimit())
 			bsr_info(5, BSR_LC_BITMAP, device, "Skipped to setup sync due to in %s state. sector(%llu)", bsr_disk_str(device->disk_state[NOW]), sector);
@@ -1553,7 +1545,7 @@ unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector
 	esector = sector + (size >> 9) - 1;
 
 	if (!expect(device, sector < nr_sectors)) {
-		// DW-1153 add error log
+		// add error log
 #ifdef _DEBUG_OOS
 		bsr_info(6, BSR_LC_BITMAP, device, "Skipped to setup sync due to unexpected error, The sector(%llu) is larger than the capacity sector(%llu).", sector, nr_sectors);
 #endif
@@ -1577,14 +1569,14 @@ unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector
 		clear_end = (ULONG_PTR)BM_SECT_TO_BIT(esector);
 	else {
 		clear_end = (ULONG_PTR)BM_SECT_TO_BIT(esector + 1);
-		// DW-1871 if clear_end is zero, you do not need to call it. update_sync_bits(), bsr_bm_clear_bits()
+		// if clear_end is zero, you do not need to call it. update_sync_bits(), bsr_bm_clear_bits()
 		if (clear_end == 0)
 			skip_clear = true;
 		else
 			clear_end -= 1;
 	}
 #ifdef _WIN
-	// DW-2174 acquire al_lock before rcu_read_lock() to avoid deadlock.
+	// acquire al_lock before rcu_read_lock() to avoid deadlock.
 	spin_lock_irqsave(&device->al_lock, flags);
 #endif
 	rcu_read_lock();
@@ -1598,17 +1590,16 @@ unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector
 			continue;
 
 		if (test_bit(bitmap_index, &bits)) {
-			// DW-1191 caller needs to know if the bits has been set at least.
+			// caller needs to know if the bits has been set at least.
 			if (update_sync_bits(caller, peer_device, set_start, set_end, SET_OUT_OF_SYNC, true) > 0)
 				set_bits |= (1 << bitmap_index);
 		}
 
-		// DW-1871
 		else if (clear_start <= clear_end && !skip_clear)
 			update_sync_bits(caller, peer_device, clear_start, clear_end, SET_IN_SYNC, true);
 	}
 	rcu_read_unlock();
-#ifdef _WIN32 // DW-2174
+#ifdef _WIN32
 	spin_unlock_irqrestore(&device->al_lock, flags);
 #endif
 
@@ -1620,7 +1611,6 @@ unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector
 #endif
 			if (test_bit((unsigned int)bitmap_index, &bits))
 				bsr_bm_set_bits(device, (unsigned int)bitmap_index, set_start, set_end);
-			// DW-1871
 			else if (clear_start <= clear_end && !skip_clear)
 				bsr_bm_clear_bits(device, (unsigned int)bitmap_index, clear_start, clear_end);
 		}
@@ -1629,7 +1619,6 @@ unsigned long bsr_set_sync(const char* caller, struct bsr_device *device, sector
 out:
 	put_ldev(__FUNCTION__, device);
 
-	// DW-1191
 	return set_bits;
 }
 
@@ -1697,7 +1686,6 @@ int bsr_rs_begin_io(struct bsr_peer_device *peer_device, sector_t sector)
 	ULONG_PTR enr = (ULONG_PTR)BM_SECT_TO_EXT(sector);
 	struct bm_extent *bm_ext;
 	int i, sig = 0;
-	// BSR-838
 	bool sa = false;
 #ifdef _WIN64
 	BUG_ON_UINT32_OVER((enr * AL_EXT_PER_BM_SECT + AL_EXT_PER_BM_SECT));
@@ -1865,7 +1853,7 @@ int bsr_try_rs_begin_io(struct bsr_peer_device *peer_device, sector_t sector, bo
 		goto check_al;
 	}
 check_al:
-	// DW-1601 If greater than 112, remove act_log and resync_lru associations
+	// If greater than 112, remove act_log and resync_lru associations
 #ifdef SPLIT_REQUEST_RESYNC
 	if (peer_device->connection->agreed_pro_version <= 112) 
 #endif

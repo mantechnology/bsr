@@ -21,15 +21,17 @@ struct bsr_peer_request *split_read_in_block(struct bsr_peer_device *peer_device
 	struct bsr_peer_request *split_peer_request;
 	struct bsr_transport *transport = &peer_device->connection->transport;
 #ifdef _LIN
-	// BSR-508
 	struct page *page = peer_request->page_chain.head;
 	struct page *split_req_page;
-	int req_page_offset = offset;
-	int req_page_idx = 0;
-	int page_cnt = 0;
-	int data_size = size;
-	void* data;
+	ULONG_PTR req_page_offset = offset;
+	unsigned int split_page_offset = 0;
+	unsigned int remaining = size;
 #endif
+
+	/* Check by subtraction so an overflowing offset + size is rejected. */
+	if (!size || size > BSR_MAX_BIO_SIZE || offset > peer_request->i.size ||
+	    size > peer_request->i.size - offset)
+		return NULL;
 
 	split_peer_request = bsr_alloc_peer_req(peer_device, GFP_TRY);
 
@@ -44,7 +46,7 @@ struct bsr_peer_request *split_read_in_block(struct bsr_peer_device *peer_device
 
 	split_peer_request->block_id = peer_request->block_id;
 
-	// DW-1961 Save timestamp for IO latency measurement
+	// Save timestamp for IO latency measurement
 	if (atomic_read(&g_debug_output_category) & (1 << BSR_LC_LATENCY))
 		split_peer_request->created_ts = timestamp();
 
@@ -58,48 +60,53 @@ struct bsr_peer_request *split_read_in_block(struct bsr_peer_device *peer_device
 	split_peer_request->peer_req_databuf = split_peer_request->page_chain.head;
 	memcpy(split_peer_request->peer_req_databuf, (char*)peer_request->peer_req_databuf + offset, split_peer_request->i.size);
 #else // _LIN
-	data = (void*)bsr_kmalloc(size, GFP_ATOMIC | __GFP_NOWARN);
-	if (!data) {
-		bsr_err(56, BSR_LC_MEMORY, peer_device, "Failed to read in block split due to failure to allocate size(%u) memory to data.", size);
-		bsr_free_peer_req(split_peer_request);
-		bsr_free_page_chain(transport, &split_peer_request->page_chain, 0);
-		return NULL;
-	}
-
-	// BSR-508 get serialized data into the buffer from the page of peer_req.
-	req_page_idx = (req_page_offset / PAGE_SIZE);
+	/* Copy into the owned destination pages directly. A large
+	 * GFP_ATOMIC bounce buffer can fail even when these pages are available. */
+	split_req_page = split_peer_request->page_chain.head;
 	page_chain_for_each(page) {
-		if (page_cnt >= req_page_idx) {
-			void *req_data = kmap(page);
-			size_t len = min_t(int, data_size, PAGE_SIZE);
-			len = min_t(int, len, (PAGE_SIZE - (req_page_offset % PAGE_SIZE)));
+		unsigned int page_offset = page_chain_offset(page);
+		unsigned int page_size = page_chain_size(page);
 
-			memcpy(data + (req_page_offset - offset), req_data + (req_page_offset % PAGE_SIZE), len);
-			req_page_offset += len;
-			data_size -= len;
+		if (!page_size || page_offset >= PAGE_SIZE ||
+		    page_size > PAGE_SIZE - page_offset)
+			goto fail;
+		if (req_page_offset >= page_size) {
+			req_page_offset -= page_size;
+			continue;
+		}
+
+		while (req_page_offset < page_size && remaining) {
+			unsigned int len = min_t(unsigned int, remaining,
+				page_size - req_page_offset);
+			void *req_data;
+			void *split_req_data;
+
+			if (!split_req_page)
+				goto fail;
+			len = min_t(unsigned int, len, PAGE_SIZE - split_page_offset);
+			req_data = kmap(page);
+			split_req_data = kmap(split_req_page);
+			memcpy((char *)split_req_data + split_page_offset,
+				(char *)req_data + page_offset + req_page_offset, len);
+			kunmap(split_req_page);
 			kunmap(page);
 
-			if (data_size == 0)
-				break;
+			req_page_offset += len;
+			split_page_offset += len;
+			remaining -= len;
+			set_page_chain_offset(split_req_page, 0);
+			set_page_chain_size(split_req_page, split_page_offset);
+			if (split_page_offset == PAGE_SIZE) {
+				split_req_page = page_chain_next(split_req_page);
+				split_page_offset = 0;
+			}
 		}
-		page_cnt++;
+		if (!remaining)
+			break;
+		req_page_offset = 0;
 	}
-
-	// BSR-508 copy buffer to page of split_peer_req
-	data_size = size;
-	split_req_page = split_peer_request->page_chain.head;
-	page_chain_for_each(split_req_page) {
-		void *split_req_data = kmap(split_req_page);
-		size_t len = min_t(int, data_size, PAGE_SIZE);
-
-		memcpy(split_req_data, data + (size - data_size), len);
-		kunmap(split_req_page);
-		set_page_chain_offset(split_req_page, 0);
-		set_page_chain_size(split_req_page, len);
-		data_size -= len;
-	}
-
-	kfree2(data);
+	if (remaining)
+		goto fail;
 #endif
 	split_peer_request->sbb.start = bb.s.start;
 	split_peer_request->sbb.end_next = bb.s.end_next;
@@ -119,12 +126,16 @@ struct bsr_peer_request *split_read_in_block(struct bsr_peer_device *peer_device
 	bsr_debug(179, BSR_LC_RESYNC_OV, peer_device, "split request start_bb(%llu), e_bb(%llu), sector(%llu), offset(%llu), size(%u)",
 		(unsigned long long)bb.s.start, (unsigned long long)(bb.s.end_next - 1), sector, (unsigned long long)offset, size);
 	return split_peer_request;
+#ifdef _LIN
+fail:
+	bsr_free_peer_req(split_peer_request);
+	return NULL;
+#endif
 }
 
 
 bool is_marked_rl_bb(struct bsr_peer_device *peer_device, struct bsr_marked_replicate **marked_rl, ULONG_PTR bb)
 {
-	// BSR-380
 	list_for_each_entry_ex(struct bsr_marked_replicate, (*marked_rl), &(peer_device->device->marked_rl_list), marked_rl_list) {
 		if ((*marked_rl)->bb == bb)
 			return true;
@@ -146,7 +157,7 @@ bool prepare_split_peer_request(struct bsr_peer_device *peer_device, struct bsr_
 	list_for_each_entry_safe_ex(struct bsr_marked_replicate, marked_rl, tmp, &(peer_device->device->marked_rl_list), marked_rl_list) {
 		if (bb->s.start <= marked_rl->bb && bb->s.end_next > marked_rl->bb) {
 			if (bit_count(marked_rl->marked_rl) == (sizeof(marked_rl->marked_rl) * 8)) {
-				// BSR-1257 set IS when receiving replication data for all bit areas and send IS to the source node as well
+				// set IS when receiving replication data for all bit areas and send IS to the source node as well
 				bsr_set_in_sync(peer_device, BM_BIT_TO_SECT(marked_rl->bb), BM_SECT_PER_BIT << 9);
 				*err = _bsr_send_ack(peer_device, P_RS_WRITE_ACK, cpu_to_be64(BM_BIT_TO_SECT(marked_rl->bb)), cpu_to_be32(BM_BLOCK_SIZE), ID_SYNCER_SPLIT);
 				list_del(&marked_rl->marked_rl_list);
@@ -164,12 +175,12 @@ bool prepare_split_peer_request(struct bsr_peer_device *peer_device, struct bsr_
 		}
 	}
 
-	// DW-1601 the last out of sync and split_cnt information are obtained before the resync write request.
+	// the last out of sync and split_cnt information are obtained before the resync write request.
 	for (ibb = bb->s.start; ibb < bb->s.end_next; ibb++) {
-		// BSR-380 modify split_count calculation method
+		// modify split_count calculation method
 		if (is_marked_rl_bb(peer_device, &marked_rl, ibb)) {
 			for (i = 0; i < sizeof(marked_rl->marked_rl) * 8; i++) {
-				// DW-1911 obtain the end unmakred sector.
+				// obtain the end unmakred sector.
 				if (!(marked_rl->marked_rl & 1 << i)) {
 					if (marked_rl->end_unmarked_rl < i)
 						marked_rl->end_unmarked_rl = i;
@@ -206,9 +217,9 @@ bool is_oos_belong_to_repl_area(struct bsr_peer_device *peer_device, struct bsr_
 	ULONG_PTR i_bb;
 	struct bsr_device *device = peer_device->device;
 
-	// DW-1904 check that the resync data is within the out of sync range of the replication data.
-	// DW-2065 modify to incorrect conditions
-	// DW-2082 the range(s_rl_bb, e_rl_bb) should not be reset because there is no warranty coming in sequentially.
+	// check that the resync data is within the out of sync range of the replication data.
+	// modify to incorrect conditions
+	// the range(s_rl_bb, e_rl_bb) should not be reset because there is no warranty coming in sequentially.
 	if (device->e_rl_bb >= device->s_rl_bb) {
 		if ((device->s_rl_bb <= sbb.start && device->e_rl_bb >= sbb.start))
 			return true;
@@ -220,9 +231,9 @@ bool is_oos_belong_to_repl_area(struct bsr_peer_device *peer_device, struct bsr_
 			return true;
 	}
 
-	// BSR-1160 verify that the replication area is not set, but there is already an in sync area due to the request for duplicate resync.
+	// verify that the replication area is not set, but there is already an in sync area due to the request for duplicate resync.
 	for (i_bb = sbb.start; i_bb < sbb.end_next; i_bb++) {
-		// BSR-1160 if there is an area where in sync is set, return a "true" to exclude some or all of it from writing.
+		// if there is an area where in sync is set, return a "true" to exclude some or all of it from writing.
 		if (bsr_bm_test_bit(peer_device, i_bb) == 0)
 			return true;
 	}
@@ -252,7 +263,6 @@ int split_request_submit(struct bsr_peer_device *peer_device, struct bsr_peer_re
 		(unsigned long long)split_peer_req->i.sector, split_peer_req->i.size, (unsigned long long)BM_SECT_TO_BIT(split_peer_req->i.sector),
 		(unsigned long long)BM_SECT_TO_BIT(split_peer_req->i.sector + (split_peer_req->i.size >> 9)), (unsigned long long)device->s_rl_bb, (unsigned long long)device->e_rl_bb);
 
-	// BSR-1039
 	split_peer_req->resync_seq = peer_seq;
 
 	spin_lock_irq(&device->resource->req_lock);
@@ -261,7 +271,7 @@ int split_request_submit(struct bsr_peer_device *peer_device, struct bsr_peer_re
 
 	atomic_add(split_peer_req->i.size << 9, &device->rs_sect_ev);
 
-	// BSR-380 set out of sync for split_request.
+	// set out of sync for split_request.
 	bsr_set_all_out_of_sync(device, split_peer_req->i.sector, split_peer_req->i.size);
 
 	if (!bsr_submit_peer_request(device, split_peer_req, REQ_OP_WRITE, 0, BSR_FAULT_RS_WR) == 0) {
@@ -274,7 +284,7 @@ int split_request_submit(struct bsr_peer_device *peer_device, struct bsr_peer_re
 
 		return -EIO;
 	}
-	// DW-1601 submit_count is used for the split_cnt value in case of failure..
+	// submit_count is used for the split_cnt value in case of failure..
 	*submit_count += 1;
 
 	return 0;
@@ -301,17 +311,17 @@ int split_request_marked_submit(struct bsr_peer_device *peer_device, struct bsr_
 		return -ENOMEM;
 	}
 
-	// DW-1911 unmakred sector counting
+	// unmakred sector counting
 	atomic_set(unmarked_count, (sizeof(marked_rl->marked_rl) * 8) - bit_count(marked_rl->marked_rl));
 	atomic_set(failed_unmarked, 0);
 
 	device->h_marked_bb++;
 
 	for (i = 0; i < sizeof(marked_rl->marked_rl) * 8; i++) {
-		// DW-1911 perform writing per unmarked sector.
+		// perform writing per unmarked sector.
 		if (!(marked_rl->marked_rl & 1 << i)) {
 			split_peer_req = split_read_in_block(peer_device, peer_req,
-				// DW-2082 corrected incorrectly calculated start sector
+				// corrected incorrectly calculated start sector
 				(BM_BIT_TO_SECT(marked_rl->bb) + i), ((BM_BIT_TO_SECT(marked_rl->bb - bb.s.start) + i) << 9), 1 << 9, bb,
 				((marked_rl->bb == bb.end_oos && marked_rl->end_unmarked_rl == i) ? EE_SPLIT_LAST_REQ : EE_SPLIT_REQ), split_count, NULL, cb);
 
@@ -327,7 +337,6 @@ int split_request_marked_submit(struct bsr_peer_device *peer_device, struct bsr_
 			bsr_debug(5, BSR_LC_VERIFY, peer_device, "%s => marked, sector(%llu), size(%u), bitmap(%llu ~ %llu), replication received area(%llu ~ %llu)", __FUNCTION__,
 				(unsigned long long)split_peer_req->i.sector, split_peer_req->i.size, (unsigned long long)BM_SECT_TO_BIT(split_peer_req->i.sector),
 				(unsigned long long)BM_SECT_TO_BIT(split_peer_req->i.sector + (split_peer_req->i.size >> 9)), (unsigned long long)device->s_rl_bb, (unsigned long long)device->e_rl_bb);
-			// BSR-1039
 			split_peer_req->resync_seq = peer_seq;
 
 			split_peer_req->unmarked_count = unmarked_count;
@@ -345,12 +354,11 @@ int split_request_marked_submit(struct bsr_peer_device *peer_device, struct bsr_
 				(unsigned long long)BM_BIT_TO_SECT(marked_rl->bb) + i, i, atomic_read(unmarked_count));
 			if (!bsr_submit_peer_request(device, split_peer_req, REQ_OP_WRITE, 0, BSR_FAULT_RS_WR) == 0) {
 				bsr_err(47, BSR_LC_RESYNC_OV, device, "Failed to receive resync data due to failure to submit I/O request, triggering re-connect");
-				// DW-1923 
 				if (!atomic_sub_return((atomic_read(unmarked_count) - *submit_count), unmarked_count)) {
 					bsr_kfree(failed_unmarked);
 					bsr_kfree(unmarked_count);
 				}
-				// DW-1601 If the bsr_submit_peer_request() fails, remove split_count - submit_count from the previously acquired split_cnt and turn off split_cnt if 0.
+				// If the bsr_submit_peer_request() fails, remove split_count - submit_count from the previously acquired split_cnt and turn off split_cnt if 0.
 				spin_lock_irq(&device->resource->req_lock);
 				list_del(&split_peer_req->w.list);
 				spin_unlock_irq(&device->resource->req_lock);
@@ -361,7 +369,6 @@ int split_request_marked_submit(struct bsr_peer_device *peer_device, struct bsr_
 			*submit_count += 1;
 		}
 		else {
-			// DW-1886
 			atomic_add64(1 << 9, &peer_device->rs_written);
 		}
 	}
@@ -377,14 +384,13 @@ bool check_unmarked_and_processing(struct bsr_peer_device *peer_device, struct b
 		0 == atomic_dec_return(peer_req->unmarked_count)) {
 		unmakred = false;
 
-		//DW-1911 if there is a failure, set the EE_WAS_ERROR setting.
+		//if there is a failure, set the EE_WAS_ERROR setting.
 		if (atomic_read(peer_req->failed_unmarked) == 1)
 			peer_req->flags |= EE_WAS_ERROR;
 
 		bsr_debug(177, BSR_LC_RESYNC_OV, peer_device, "finished unmarked start_bb(%llu), e_bb(%llu), sector(%llu), res(%s)", (unsigned long long)peer_req->sbb.start, (unsigned long long)(peer_req->sbb.end_next - 1),
 			(unsigned long long)peer_req->i.sector, (atomic_read(peer_req->failed_unmarked) == 1 ? "failed" : "success"));
 
-		// DW-2082
 		peer_req->i.sector = BM_BIT_TO_SECT(BM_SECT_TO_BIT(peer_req->i.sector));
 		peer_req->i.size = BM_SECT_PER_BIT << 9;
 
@@ -397,7 +403,6 @@ bool check_unmarked_and_processing(struct bsr_peer_device *peer_device, struct b
 	}
 	else {
 		if (peer_req->flags & EE_WAS_ERROR) {
-			//DW-1911 
 			if (unmakred && peer_req->failed_unmarked)
 				atomic_set(peer_req->failed_unmarked, 1);
 		}
@@ -414,21 +419,21 @@ int bsr_list_add_marked(struct bsr_peer_device* peer_device, sector_t sst, secto
 	u16 i = 0;
 	u16 offset = 0;
 
-	//DW-1904 range in progress for resync (peer_device->s_resync_bb ~ peer_device->e_resync_bb)
+	//range in progress for resync (peer_device->s_resync_bb ~ peer_device->e_resync_bb)
 	ULONG_PTR s_resync_bb = (ULONG_PTR)atomic_read64(&peer_device->s_resync_bb);
 	ULONG_PTR n_resync_bb = (ULONG_PTR)atomic_read64(&peer_device->e_resync_bb);
 
 	start_bb = (ULONG_PTR)BM_SECT_TO_BIT(sst);
 	e_bb = (ULONG_PTR)BM_SECT_TO_BIT(est);
 
-	// DW-1911 use e_bb instead of e_next_b for replication.
+	// use e_bb instead of e_next_b for replication.
 	if (BM_BIT_TO_SECT(e_bb) == est)
 		e_bb -= 1;
 
-	// DW-2125 marked bit must be set even if the first(start_bb) or the end(e_bb) is equal to s_resync_bb in the replication range
+	// marked bit must be set even if the first(start_bb) or the end(e_bb) is equal to s_resync_bb in the replication range
 	if ((s_resync_bb <= e_bb && n_resync_bb >= e_bb) ||
 		(s_resync_bb <= start_bb && n_resync_bb >= start_bb)) {
-		// DW-1911 check if marked already exists.
+		// check if marked already exists.
 		list_for_each_entry_ex(struct bsr_marked_replicate, marked_rl, &(device->marked_rl_list), marked_rl_list) {
 			if (marked_rl->bb == start_bb)
 				s_marked_rl = marked_rl;
@@ -439,7 +444,7 @@ int bsr_list_add_marked(struct bsr_peer_device* peer_device, sector_t sst, secto
 				break;
 		}
 
-		// DW-2065 modify to incorrect conditions
+		// modify to incorrect conditions
 		if ((BM_BIT_TO_SECT(start_bb) != sst || (BM_BIT_TO_SECT(start_bb) == sst && start_bb == e_bb)) &&
 			bsr_bm_test_bit(peer_device, start_bb) == 1) {
 			if (!s_marked_rl) {
@@ -460,7 +465,7 @@ int bsr_list_add_marked(struct bsr_peer_device* peer_device, sector_t sst, secto
 				}
 			}
 
-			// DW-1911 set the bit to match the sector.
+			// set the bit to match the sector.
 			offset = (u16)(sst - BM_BIT_TO_SECT(start_bb));;
 			for (i = offset; i < (offset + (size >> 9)); i++) {
 				if (BM_SECT_TO_BIT(BM_BIT_TO_SECT(start_bb) + i) != start_bb)
@@ -471,7 +476,7 @@ int bsr_list_add_marked(struct bsr_peer_device* peer_device, sector_t sst, secto
 				(unsigned long long)s_marked_rl->bb, (unsigned long long)sst, (unsigned long long)BM_BIT_TO_SECT(s_marked_rl->bb), (size >> 9), s_marked_rl->marked_rl, offset);
 		}
 
-		// DW-2065 modify to incorrect conditions
+		// modify to incorrect conditions
 		if (start_bb != e_bb && BM_BIT_TO_SECT(BM_SECT_TO_BIT(est)) != est &&
 			bsr_bm_test_bit(peer_device, e_bb) == 1) {
 			if (!e_marked_rl) {
@@ -492,7 +497,7 @@ int bsr_list_add_marked(struct bsr_peer_device* peer_device, sector_t sst, secto
 				}
 			}
 
-			// DW-1911 set the bit to match the sector.
+			// set the bit to match the sector.
 			for (i = 0; i < (est - BM_BIT_TO_SECT(e_bb)); i++) {
 				e_marked_rl->marked_rl |= 1 << i;
 			}
@@ -501,9 +506,9 @@ int bsr_list_add_marked(struct bsr_peer_device* peer_device, sector_t sst, secto
 		}
 	}
 
-	// DW-1904 this area is set up to check marked_rl and in sync bit when receiving resync data.
+	// this area is set up to check marked_rl and in sync bit when receiving resync data.
 	if (in_sync) {
-		// DW-1911 marked_rl bit is excluded.
+		// marked_rl bit is excluded.
 		if (s_marked_rl != NULL)
 			start_bb += 1;
 		if (e_marked_rl != NULL)
@@ -568,7 +573,7 @@ eof:
 			bsr_info(218, BSR_LC_RESYNC_OV, NO_OBJECT, "%d. resync pending scope sector sst %llu est %llu  list %llu ~ %llu",
 					i++, sst, est, (unsigned long long)target->start, (unsigned long long)target->end);
 		} else {
-			// BSR-1655 change verify skipped sector logs from info to debug to avoid excessive log output
+			// change verify skipped sector logs from info to debug to avoid excessive log output
 			bsr_debug(218, BSR_LC_RESYNC_OV, NO_OBJECT, "%d. ov skipped scope sector sst %llu est %llu  list %llu ~ %llu",
 					i++, sst, est, (unsigned long long)target->start, (unsigned long long)target->end);
 		}

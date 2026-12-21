@@ -27,7 +27,6 @@
 #define SOL_NETLINK 270
 #endif
 
-// BSR-646
 #ifndef NLA_F_NESTED
 #define NLA_F_NESTED 0
 #endif
@@ -857,7 +856,7 @@ static inline struct nlattr *nla_nest_start(struct msg_buff *msg, int attrtype)
 {
 	struct nlattr *start = (struct nlattr *)msg->tail;
 
-	// BSR-646 add NLA_F_NESTED flag to nested attribute
+	// add NLA_F_NESTED flag to nested attribute
 	if (nla_put(msg, attrtype | NLA_F_NESTED, 0, NULL) < 0)
 		return NULL;
 

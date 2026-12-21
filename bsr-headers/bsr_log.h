@@ -28,7 +28,6 @@ typedef struct _LOGGING_MIN_LV {
 	int			nErrLvMin;
 }LOGGING_MIN_LV, *PLOGGING_MIN_LV;
 
-// BSR-654
 typedef struct _DEBUG_LOG_CATEGORY {
 	int			nType; // 0 : enable, 1 : disable
 	unsigned int			nCategory;
@@ -39,18 +38,17 @@ typedef struct _CLI_LOG_MAX_COUNT {
 	int			nMaxCount;
 }CLI_LOG_MAX_COUNT, *PCLI_LOG_MAX_COUNT;
 
-// DW-1153 debug oos.
+// debug oos.
 #define _DEBUG_OOS
 
 #define LOGGING_TYPE_SYSLOG		0
 #define LOGGING_TYPE_DBGLOG		1
 
-// DW-2008 log level,type string
+// log level,type string
 static const char * const g_default_lv_str[] = { "emerg", "alert", "criti", "err", "warning", "notice", "info", "debug" };
 #ifdef __KERNEL__
 static const char * const g_log_type_str[] = { "sys", "dbg" };
 #endif
-// DW-2099
 #ifndef __KERNEL__
 static const char * const g_log_category_str[] = { 
 	"VOLUME", "IO", "IO_ERROR", "BITMAP",
@@ -64,7 +62,7 @@ static const char * const g_log_category_str[] = {
 #define LOG_CATEGORY_MAX 27
 
 
-// DW-2008 move here from bsr_window.h
+// move here from bsr_window.h
 enum
 {
 	KERN_EMERG_NUM = 0,
@@ -92,13 +90,11 @@ enum
 #define LOG_LV_DEFAULT_DBG		KERN_INFO_NUM
 #define LOG_LV_DEFAULT			(LOG_LV_DEFAULT_EVENTLOG << LOG_LV_BIT_POS_EVENTLOG) | (LOG_LV_DEFAULT_DBG << LOG_LV_BIT_POS_DBG) 
 
-// BSR-579
 #define LOG_FILE_COUNT_DEFAULT	16
 
 #define LOG_LV_MASK			0x7
 
 
-// BSR-648
 enum BSR_LOG_CATEGORY
 {
 	BSR_LC_VOLUME = 0,
@@ -130,7 +126,7 @@ enum BSR_LOG_CATEGORY
 	BSR_LC_REF,
 };
 
-// BSR-654 The default values are those excluding latency, verifi, and out of sync.
+// The default values are those excluding latency, verifi, and out of sync.
 #define DEBUG_LOG_OUT_PUT_CATEGORY_DEFAULT ((1 << BSR_LC_VOLUME) | (1 << BSR_LC_IO) | (1 << BSR_LC_IO_ERROR) | \
 									(1 << BSR_LC_BITMAP) | (1 << BSR_LC_LRU) | (1 << BSR_LC_REQUEST) | \
 									(1 << BSR_LC_PEER_REQUEST) | (1 << BSR_LC_RESYNC_OV) | (1 << BSR_LC_REPLICATION) | \
@@ -151,7 +147,6 @@ enum BSR_LOG_CATEGORY
 #define MAX_FUNC_ADDR_LEN		(20)
 #endif
 
-// BSR-577
 #define IDX_OPTION_LENGTH			0x01
 #define MAX_BSRLOG_BUF				512
 #define LOGBUF_MAXCNT				100000
@@ -183,11 +178,10 @@ typedef struct _BSR_LOG {
 
 #endif
 
-// BSR-605
 #define CLI_LOG_FILE_MAX_SIZE (1024 * 1024 * 5)
 #define CLI_LOG_FILE_MAX_COUNT_DEFAULT 3
 
-// BSR-605 the type of cli is determined by the offset position per bit.
+// the type of cli is determined by the offset position per bit.
 #define BSR_ADM_LOG_FILE_MAX_COUNT 0
 #define BSR_SETUP_LOG_FILE_MAX_COUNT 8
 #define BSR_META_LOG_FILE_MAX_COUNT 16
@@ -196,25 +190,18 @@ typedef struct _BSR_LOG {
 #define BSR_CLI_LOG_FILE_MAX_COUT_VALUE_REG "cli_log_file_max_count"
 
 #ifdef _LIN
-// BSR-605
 #define BSR_CLI_LOG_FILE_MAXCNT_REG	"/etc/bsr.d/.cli_log_file_max_count"
 
-// BSR-973
 #define BSR_FAST_SYNC_REG	"/etc/bsr.d/.use_fast_sync"
 
-// BSR-584
 #define BSR_LOG_LEVEL_REG		"/etc/bsr.d/.log_level"
 #define BSR_LOG_FILE_MAXCNT_REG	"/etc/bsr.d/.log_file_max_count"
 
-// BSR-654
 #define BSR_DEBUG_LOG_CATEGORY_REG	"/etc/bsr.d/.debuglog_category"
 
-// BSR-1031
 #define BSR_STATUSCMD_LOGGING_REG "/etc/bsr.d/.statuscmd_logging"
 
-// BSR-1112
 #define BSR_LOG_PATH_REG "/etc/bsr.d/.log_path"
-// BSR-597
 #define BSR_LOG_FILE_PATH "/var/log/bsr"
 #define BSR_LOG_FILE_NAME "bsr.log"
 #define BSR_LOG_BACKUP_FILE_NAME "bsr.log_"

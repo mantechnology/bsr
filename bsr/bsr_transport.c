@@ -145,7 +145,6 @@ static bool addr_equal(const SOCKADDR_STORAGE_EX *addr1, const SOCKADDR_STORAGE_
 		else if (ipv6_addr_type(&v6a1->sin6_addr) & IPV6_ADDR_LINKLOCAL)
 #endif
 		{
-			// BSR-1026
 			if (listen_addr) {
 				const struct sockaddr_in6 *laddr = (const struct sockaddr_in6 *)listen_addr;
 				// scope_id set in peer_path(v6a1) is null
@@ -164,7 +163,6 @@ static bool addr_equal(const SOCKADDR_STORAGE_EX *addr1, const SOCKADDR_STORAGE_
 	}
 }
 
-// BSR-1387
 bool addr_any(const SOCKADDR_STORAGE_EX *addr)
 {
 	if (addr->ss_family == AF_INET6) {
@@ -222,7 +220,6 @@ static struct bsr_listener *find_listener(struct bsr_connection *connection,
 	struct bsr_listener *listener;
 	list_for_each_entry_ex(struct bsr_listener, listener, &resource->listeners, list) {
 		if (addr_and_port_equal(&listener->listen_addr, addr) ||
-			// BSR-1387
 			(addr_any(&listener->listen_addr) && port_equal(&listener->listen_addr, addr))) {
 			kref_get(&listener->kref);
 			return listener;
@@ -251,7 +248,6 @@ int bsr_get_listener(struct bsr_transport *transport, struct bsr_path *path,
 			new_listener = NULL;
 		}
 		if (listener) {
-			// BSR-951
 			spin_lock(&listener->waiters_lock);
 			list_add(&path->listener_link, &listener->waiters);
 			spin_unlock(&listener->waiters_lock);
@@ -287,9 +283,8 @@ static void bsr_listener_destroy(struct kref *kref)
 	struct bsr_listener *listener = container_of(kref, struct bsr_listener, kref);
 	struct bsr_resource *resource = listener->resource;
 
-	// BSR-960 The reference to listener and synchronization to the release must obtain a lock from caller kref_put().
+	// The reference to listener and synchronization to the release must obtain a lock from caller kref_put().
 	list_del(&listener->list);
-	// BSR-1029
 	spin_unlock_bh(&resource->listeners_lock);
 
 	listener->destroy(listener);
@@ -300,7 +295,7 @@ void bsr_put_listener(struct bsr_path *path)
 	struct bsr_resource *resource;
 	struct bsr_listener *listener;
 
-	// DW-1538 Sometimes null values come in. 
+	// Sometimes null values come in.
 	if (!path)
 		return;
 #ifdef _WIN
@@ -312,15 +307,14 @@ void bsr_put_listener(struct bsr_path *path)
 		return;
 
 	resource = listener->resource;
-	// BSR-951 fix panic caused by list_del() while referencing path->listener_link
+	// fix panic caused by list_del() while referencing path->listener_link
 	// changed to use waiters_lock same as reference logic.
 	spin_lock_bh(&listener->waiters_lock);
 	list_del(&path->listener_link);
 	spin_unlock_bh(&listener->waiters_lock);
 
-	// BSR-960
 	spin_lock_bh(&resource->listeners_lock);
-	// BSR-1029 The bsr_listener_destroy() call adjusts the lockout range because it may cause a longer wait time.
+	// The bsr_listener_destroy() call adjusts the lockout range because it may cause a longer wait time.
 	if(!kref_put(&listener->kref, bsr_listener_destroy))
 		spin_unlock_bh(&resource->listeners_lock);
 }
@@ -337,7 +331,7 @@ struct bsr_path *bsr_find_path_by_addr(struct bsr_listener *listener, SOCKADDR_S
 	struct bsr_path *path = NULL;
 	struct bsr_path *maybe_nat_path = NULL; 
 
-	// DW-1481 fix listener->list's NULL dereference, sanity check 
+	// fix listener->list's NULL dereference, sanity check
 	if(!addr || !listener || (listener->list.next == NULL) ) {
 		return NULL;
 	}
@@ -351,19 +345,17 @@ struct bsr_path *bsr_find_path_by_addr(struct bsr_listener *listener, SOCKADDR_S
 			bsr_debug_co("[%p] path->peer:%s addr:%s ", KeGetCurrentThread(), get_ip4(sbuf, sizeof(sbuf), (struct sockaddr_in*)&path->peer_addr), get_ip4(dbuf, sizeof(dbuf), (struct sockaddr_in*)addr));
 		}
 #endif
-		// BSR-787 skip if path is established
+		// skip if path is established
 		if (!path->established) {
 			if (addr_equal(&path->peer_addr, addr, &listener->listen_addr))
 				return path;
-			// BSR-1387
-			// BSR-1400 if disable_ip_verify is set for NAT support, return it when path does not have the same IP.
+			// if disable_ip_verify is set for NAT support, return it when path does not have the same IP.
 			// because this code is the same as a temporary code, you will need to improve the resource settings options for future NAT support before removing them.
 			if (addr_any(&listener->listen_addr) && path->disable_ip_verify)
 				maybe_nat_path = path;
 		}
 	}
 
-	// BSR-1400
 	if (maybe_nat_path)
 		return maybe_nat_path;
 
@@ -393,7 +385,6 @@ bool bsr_stream_send_timed_out(struct bsr_transport *transport, enum bsr_stream 
 	if (drop_it)
 		return true;
 
-	// BSR-977
 	if (!connection->transport.ko_count[stream])
 		return true;
 	drop_it = !--connection->transport.ko_count[stream];

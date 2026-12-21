@@ -27,7 +27,6 @@
 
 extern SIMULATION_DISK_IO_ERROR gSimulDiskIoError;
 
-// BSR-764
 extern SIMULATION_PERF_DEGR g_simul_perf;
 
 CALLBACK_FUNCTION bsrCallbackFunc;
@@ -62,7 +61,6 @@ IOCTL_GetAllVolumeInfo( PIRP Irp, PULONG ReturnLength )
 		RtlZeroMemory(pventry, sizeof(BSR_VOLUME_ENTRY));
 
 		RtlCopyMemory(pventry->PhysicalDeviceName, pvext->PhysicalDeviceName, pvext->PhysicalDeviceNameLength);
-		// BSR-109
 		RtlCopyMemory(pventry->MountPoint, pvext->MountPoint, wcslen(pvext->MountPoint) * sizeof(WCHAR));
 		RtlCopyMemory(pventry->VolumeGuid, pvext->VolumeGuid, wcslen(pvext->VolumeGuid) * sizeof(WCHAR));
 		pventry->ExtensionActive = pvext->Active;
@@ -77,7 +75,7 @@ IOCTL_GetAllVolumeInfo( PIRP Irp, PULONG ReturnLength )
 			else
 				pventry->AgreedSize = 0;
 			if (pvext->dev->bd_contains) {
-				// BSR-617 get real size
+				// get real size
 				unsigned long long d_size = get_targetdev_volsize(pvext);
 				if (pvext->dev->bd_contains->d_size != d_size) {
 					pvext->dev->bd_contains->d_size = d_size;
@@ -127,7 +125,7 @@ IOCTL_GetVolumeInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength 
 	return STATUS_SUCCESS;
 }
 
-// BSR-1066 temp_mount is volume unlock for chkdsk in bsrsetup check-fs
+// temp_mount is volume unlock for chkdsk in bsrsetup check-fs
 NTSTATUS
 IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, int temp_mount)
 {
@@ -137,7 +135,7 @@ IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, in
 
 	if (!Irp->AssociatedIrp.SystemBuffer) {
 		bsr_warn(85, BSR_LC_DRIVER, NO_OBJECT, 
-			"SystemBuffer is NULL. Maybe older bsrcon was used or other access was tried");
+			"SystemBuffer is NULL. Check the caller and its IOCTL format.");
 		return STATUS_INVALID_PARAMETER;
 	}
 
@@ -146,7 +144,6 @@ IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, in
 	PVOLUME_EXTENSION pvext = DeviceObject->DeviceExtension;
 	CHAR Message[128] = { 0, };
 	*ReturnLength = 0;
-	// DW-1300
 	struct bsr_device *device = NULL;
     COUNT_LOCK(pvext);
 	
@@ -158,7 +155,7 @@ IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, in
         goto out;
     }
 
-	// DW-1300 get device and get reference.
+	// get device and get reference.
 	device = get_device_with_vol_ext(pvext, TRUE);
 #ifdef _WIN_MULTIVOL_THREAD
     if (device && !temp_mount)
@@ -175,7 +172,7 @@ IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, in
     }
 
     pvext->Active = FALSE;
-	// DW-1327 to allow I/O by bsrlock.
+	// to allow I/O by bsrlock.
 	SetBsrlockIoBlock(pvext, FALSE);
 #ifdef _WIN_MULTIVOL_THREAD
 	pvext->WorkThreadInfo = NULL;
@@ -186,7 +183,7 @@ IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, in
 out:
     COUNT_UNLOCK(pvext);
 
-	// DW-1300 put device reference count when no longer use.
+	// put device reference count when no longer use.
 	if (device)
 		kref_put(&device->kref, bsr_destroy_device);
 
@@ -201,7 +198,7 @@ out:
     return status;
 }
 
-// BSR-1066 for volume lock after chkdsk in bsrsetup check-fs
+// for volume lock after chkdsk in bsrsetup check-fs
 NTSTATUS
 IOCTL_DismountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -224,7 +221,7 @@ IOCTL_DismountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 		pvext->WorkThreadInfo = &device->resource->WorkThreadInfo;
     	pvext->bPreviouslyResynced = FALSE;
 		pvext->Active = TRUE;
-		// BSR-1267 call the following functions only if you have a file system.
+		// call the following functions only if you have a file system.
 		if (is_fs) {
 			FsctlLockVolume(device->minor);
 			FsctlFlushDismountVolume(device->minor, true);
@@ -390,7 +387,6 @@ IOCTL_SetMinimumLogLevel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	PLOGGING_MIN_LV pLoggingMinLv = NULL;
 	NTSTATUS	Status;
 
-	// DW-2041
 	int previous_lv_min = 0;
 	PIO_STACK_LOCATION	irpSp = IoGetCurrentIrpStackLocation(Irp);
 	inlen = irpSp->Parameters.DeviceIoControl.InputBufferLength;
@@ -415,9 +411,8 @@ IOCTL_SetMinimumLogLevel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 			bsr_warn(86, BSR_LC_DRIVER, NO_OBJECT, "Invalidate logging type(%d)", pLoggingMinLv->nType);
 		}
 
-		// DW-1432 Modified to see if command was successful 
+		// Modified to see if command was successful
 		Status = SaveCurrentValue(LOG_LV_REG_VALUE_NAME, Get_log_lv());
-		// DW-2008
 		bsr_info(24, BSR_LC_DRIVER, NO_OBJECT, "The log level has been updated, type : %s(%d), minumum level : %s(%d) => %s(%d), result : %lu",
 					g_log_type_str[pLoggingMinLv->nType], pLoggingMinLv->nType, 
 					g_default_lv_str[previous_lv_min], previous_lv_min, 
@@ -435,7 +430,7 @@ IOCTL_SetMinimumLogLevel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return STATUS_SUCCESS;
 }
 
-// BSR-1048 wrtie the received message in the bsr kernel log.
+// wrtie the received message in the bsr kernel log.
 LONG_PTR g_klog_last_time = 0;
 int g_skip_klog = 0;
 
@@ -490,11 +485,9 @@ NTSTATUS IOCTL_WriteLog(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return STATUS_SUCCESS;
 }
 
-// BSR-1072
 extern atomic_t g_forced_kernel_panic;
 extern atomic_t g_panic_occurrence_time;
 
-// BSR-1073
 #include <devguid.h>
 char *guid_to_str(const GUID *id, char *out) 
 {
@@ -513,7 +506,6 @@ char *guid_to_str(const GUID *id, char *out)
 extern atomic_t g_hold_state_type;
 extern atomic_t g_hold_state;
 
-// BSR-1039
 NTSTATUS IOCTL_HoldState(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
 	ULONG		inlen;
@@ -559,7 +551,6 @@ NTSTATUS IOCTL_HoldState(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
 extern atomic_t g_fake_al_used;
 
-// BSR-1039
 long IOCTL_FakeALUsed(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
 	ULONG		inlen;
@@ -576,7 +567,6 @@ long IOCTL_FakeALUsed(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return 0;
 }
 
-// BSR-1444
 NTSTATUS IOCTL_ReleaseReadonly(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
 	ULONG		inlen;
@@ -603,7 +593,6 @@ NTSTATUS IOCTL_Panic(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	if (Irp->AssociatedIrp.SystemBuffer) {
 		in = (PKERNEL_PANIC_INFO)Irp->AssociatedIrp.SystemBuffer;
 		if (in->force) {
-			// BSR-1073
 			size_t len = strlen(in->cert);
 			if (len > 1 && len < MAX_PANIC_CERT_BUF) {
 				char cert[39] = { 0, };
@@ -624,7 +613,7 @@ NTSTATUS IOCTL_Panic(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return STATUS_SUCCESS;
 }
 
-// BSR-654 Sets which category is output during debug log.
+// Sets which category is output during debug log.
 NTSTATUS
 IOCTL_SetDebugLogCategory(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -674,7 +663,6 @@ IOCTL_SetDebugLogCategory(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
 
 
-// BSR-579
 NTSTATUS
 IOCTL_SetLogFileMaxCount(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -682,7 +670,6 @@ IOCTL_SetLogFileMaxCount(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	ULONG log_file_max_count = LOG_FILE_COUNT_DEFAULT;
 	NTSTATUS status;
 
-	// DW-2041
 	PIO_STACK_LOCATION	irpSp = IoGetCurrentIrpStackLocation(Irp);
 	inlen = irpSp->Parameters.DeviceIoControl.InputBufferLength;
 
@@ -709,8 +696,7 @@ IOCTL_SetLogFileMaxCount(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return STATUS_SUCCESS;
 }
 
-// BSR-740
-NTSTATUS IOCTL_SetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+NTSTATUS IOCTL_SetStatsMask(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
 	unsigned int inlen, outlen;
 	unsigned int new_value;
@@ -725,12 +711,12 @@ NTSTATUS IOCTL_SetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 		
 	if (Irp->AssociatedIrp.SystemBuffer) {
 		new_value = *(unsigned int*)Irp->AssociatedIrp.SystemBuffer;
-		pre_value = atomic_read(&g_bsrmon_run);
+		pre_value = atomic_read(&g_bsr_stats_mask);
 		if (pre_value != new_value) {
-			bsr_debug(145, BSR_LC_DRIVER, NO_OBJECT, "IOCTL_MVOL_SET_BSRMON_RUN %u => %u", pre_value, new_value);
-			atomic_set(&g_bsrmon_run, new_value);
+			bsr_debug(145, BSR_LC_DRIVER, NO_OBJECT, "IOCTL_MVOL_SET_STATS_MASK %u => %u", pre_value, new_value);
+			atomic_set(&g_bsr_stats_mask, new_value);
 		}
-		// BSR-801 return previous value
+		// return previous value
 		RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, &pre_value, sizeof(unsigned int));
 	}
 	else {
@@ -740,8 +726,7 @@ NTSTATUS IOCTL_SetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return STATUS_SUCCESS;
 }
 
-// BSR-740
-NTSTATUS IOCTL_GetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+NTSTATUS IOCTL_GetStatsMask(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
 	ULONG outlen;
 	unsigned int run = 0;
@@ -753,7 +738,7 @@ NTSTATUS IOCTL_GetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 		return STATUS_BUFFER_TOO_SMALL;
 		
 	if (Irp->AssociatedIrp.SystemBuffer) {
-		run = atomic_read(&g_bsrmon_run);
+		run = atomic_read(&g_bsr_stats_mask);
 		RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, &run, sizeof(unsigned int));
 		Irp->IoStatus.Information = sizeof(unsigned int);
 
@@ -853,7 +838,7 @@ IOCTL_SetHandlerUse(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 	return STATUS_SUCCESS;
 }
 
-// BSR-1060 sets the wait time for the handler and is used only in Windows.
+// sets the wait time for the handler and is used only in Windows.
 NTSTATUS
 IOCTL_SetHandleTimeout(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
@@ -900,7 +885,7 @@ IOCTL_GetDebugInfo(PIRP Irp, ULONG *size)
 
 	if (!Irp->AssociatedIrp.SystemBuffer) {
 		bsr_warn(138, BSR_LC_DRIVER, NO_OBJECT,
-			"SystemBuffer is NULL. Maybe older bsrcon was used or other access was tried");
+			"SystemBuffer is NULL. Check the caller and its IOCTL format.");
 		return STATUS_INVALID_PARAMETER;
 	}
 
@@ -983,8 +968,7 @@ IOCTL_GetDebugInfo(PIRP Irp, ULONG *size)
 		seq.private = connection;
 		connection_send_buf_show(&seq, 0);
 		break;
-	// BSR-838
-	// BSR-970 change resync_ratio to peer_device's entry
+	// change resync_ratio to peer_device's entry
 	case DBG_PEER_RESYNC_RATIO:
 		seq.private = peer_device;
 		ret = peer_device_resync_ratio_show(&seq, 0);
@@ -1045,7 +1029,7 @@ IOCTL_GetDebugInfo(PIRP Irp, ULONG *size)
 		break;
 	}
 
-	// BSR-776 returns null if ENODEV
+	// returns null if ENODEV
 	if (ret == -ENODEV)
 		goto seq_free;
 
@@ -1108,7 +1092,6 @@ Return Value:
 
 	pCommand = (PBSR_CALLBACK_COMMAND)Argument1;
 
-	// BSR-1468
 	if(pCommand->magic != 'BSR') {
 		// invalid caller
 		bsr_err(165, BSR_LC_DRIVER, NO_OBJECT, "Called due to unknown caller.");

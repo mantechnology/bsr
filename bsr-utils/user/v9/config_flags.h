@@ -89,7 +89,7 @@ extern struct field_class fc_enum_num;
 extern struct context_def disk_options_ctx;
 extern struct context_def net_options_ctx;
 extern struct context_def show_net_options_ctx;
-extern struct context_def adjust_net_options_ctx; // BSR-859
+extern struct context_def adjust_net_options_ctx;
 extern struct context_def primary_cmd_ctx;
 extern struct context_def primary_adm_cmd_ctx;
 extern struct context_def secondary_cmd_ctx;
@@ -103,8 +103,9 @@ extern struct context_def path_cmd_ctx;
 extern struct context_def disconnect_cmd_ctx;
 extern struct context_def resize_cmd_ctx;
 extern struct context_def resource_options_ctx;
+extern struct context_def resource_options_cmd_ctx;
 extern struct context_def node_options_ctx;
-extern struct context_def node_options_cmd_ctx; // BSR-859
+extern struct context_def node_options_cmd_ctx;
 extern struct context_def new_current_uuid_cmd_ctx;
 extern struct context_def verify_cmd_ctx;
 extern struct context_def device_options_ctx;
@@ -118,10 +119,10 @@ extern struct context_def handlers_ctx;
 extern struct context_def proxy_options_ctx;
 extern struct context_def startup_options_ctx;
 extern struct context_def wildcard_ctx;
-// BSR-1552
 #ifdef _LIN
 extern struct context_def minor_mount_path_cmd_ctx; 
 #endif 
 extern const char *double_quote_string(const char *str);
+extern bool userdata_is_valid(const char *value);
 
 #endif  /* __BSR_CONFIG_FLAGS_H */

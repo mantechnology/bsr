@@ -22,7 +22,6 @@ MiniFilter.DriverFiles  = 12            ;%windir%\system32\drivers
 ;; Default install sections
 ;;
 
-; BSR-1030
 [DefaultInstall.NTamd64]
 OptionDesc          = %ServiceDescription%
 CopyFiles           = MiniFilter.DriverFiles
@@ -34,7 +33,6 @@ AddService          = %ServiceName%,,MiniFilter.Service
 ;; Default uninstall sections
 ;;
 
-; BSR-1030 
 [DefaultUninstall.NTamd64]
 LegacyUninstall=1
 DelFiles   = MiniFilter.DriverFiles
@@ -52,7 +50,7 @@ Description      = %ServiceDescription%
 ServiceBinary    = %12%\%DriverName%.sys        ;%windir%\system32\drivers\
 Dependencies     = "FltMgr"
 ServiceType      = 2                            ;SERVICE_FILE_SYSTEM_DRIVER
-; DW-2166 the service starts at boot time.
+; the service starts at boot time.
 StartType        = 0                            ;it's set as SERVICE_DEMAND_START not to pop up system reboot dialog, this value will be modified as SERVICE_BOOT_START by the inf install script.
 ErrorControl     = 1                            ;SERVICE_ERROR_NORMAL
 ; TODO - Change the Load Order Group value, see http://connect.microsoft.com/site221/content/content.aspx?ContentID=2512
@@ -99,6 +97,6 @@ DiskId1                 = "bsrfsflt Device Installation Disk"
 ;Instances specific information.
 DefaultInstance         = "bsrfsflt Instance"
 Instance1.Name          = "bsrfsflt Instance"
-Instance1.Altitude      = "389096" ; BSR-510
+Instance1.Altitude      = "389096"
 Instance.Altitude       = "_TODO_Change_Altitude_appropriately_"
 Instance1.Flags         = 0x0              ; Allow all attachments

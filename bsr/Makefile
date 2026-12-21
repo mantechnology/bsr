@@ -64,7 +64,7 @@ else
 
   BSRSRC := $(shell pwd)
 
-  # BSR-659 module sign for secure boot support
+  # module sign for secure boot support
   PRIVKEY := bsr_signing_key.priv
   PUBKEY := bsr_signing_key_pub.der
 
@@ -177,7 +177,7 @@ else
 	@false
   endif
   
-  # BSR-659 module sign for secure boot support
+  # module sign for secure boot support
   modsign:
 	@if ! test -e ../pki/$(PRIVKEY)  ; then \
 		echo -e "    pki/bsr_signing_key.priv key required\n" ;\
@@ -187,7 +187,6 @@ else
 		echo -e "    pki/bsr_signing_key_pub.der key required\n" ;\
 		false;\
 	fi
-	# BSR-1089 BSR-1097
 	@if test -e /usr/src/kernels/$(KERNELRELEASE)/scripts/sign-file; then \
 		SIGN_FILE_PATH=/usr/src/kernels/$(KERNELRELEASE)/scripts;\
 	else \

@@ -1,52 +1,28 @@
 @echo off
-
-if not exist %1 (
-	echo "The file does not exist. (%1)" > hash.log
-	exit /b -1
-)
-if not exist %2 (
-	echo "The file does not exist. (%2)" > hash.log
-	exit /b -1
-)
-
-set /p TEMP_HASH=<%1
-set ORI_HASH=%TEMP_HASH: =%
-set shell_cmd="bsrcon /md5 %2"
-FOR /F "tokens=*" %%F IN ('%shell_cmd%') DO (set NEW_HASH=%%F)
-
-if not "%ORI_HASH%" == "%NEW_HASH%" (
-	setlocal enabledelayedexpansion
-	set reg_path=HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager
-	set "before_path="
-	for /f "delims=" %%A in ('powershell -Command "Try { Get-ItemProperty -Path '!reg_path!' -Name PendingFileRenameOperations | Select-Object -ExpandProperty PendingFileRenameOperations } Catch { Write-Output 'No pending rename operations found.' }"') do (
-		for %%i in ("%2") do (set target_filename=%%~nxi )
-		set "path=%%A"
-		set cleaned_path=!path:\??\=!
-		for %%i in ("!cleaned_path!") do (set filename=%%~nxi )
-
-		echo !target_filename! !filename!
-		if "!target_filename!" == "!filename!" (	
-			if defined before_path (
-				set before_path=!before_path:\??\=!
-				set wait_path=!before_path!
-				set shell_temp_cmd="bsrcon /md5 !before_path!"
-				FOR /F "tokens=*" %%F IN ('!shell_temp_cmd!') DO ( set WAIT_HASH=%%F )
-				set WAIT_HASH=!WAIT_HASH: =!
-				if "%ORI_HASH%" == "!WAIT_HASH!" (
-					echo The hash of the source file and the file waiting to be installed matches. %ORI_HASH%,!WAIT_HASH! > hash.log
-					endlocal
-					exit /b 0
-				)
-
-			)
-		)
-		set "before_path=%%A"
-	)	
-
-	echo The hash of the source file and the installed file does not match. %ORI_HASH%,%NEW_HASH%,!WAIT_HASH! > hash.log
-	endlocal
-	exit /b -1
-)
-
-echo The hash of the source file and the installed file matches. %ORI_HASH%,%NEW_HASH% > hash.log
-exit /b 0
+setlocal DisableDelayedExpansion
+if "%~1"=="" exit /b 1
+if "%~2"=="" exit /b 1
+set "BSR_HASH_FILE=%~f1"
+set "BSR_DRIVER_FILE=%~f2"
+rem Keep paths out of PowerShell source. MD5 matches the existing driver build.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ^
+  "$ErrorActionPreference='Stop';" ^
+  "function Read-Md5($path) {" ^
+  "  $stream=[IO.File]::OpenRead($path); $md5=$null;" ^
+  "  try { $md5=[Security.Cryptography.MD5]::Create(); [BitConverter]::ToString($md5.ComputeHash($stream)).Replace('-','') }" ^
+  "  finally { $stream.Dispose(); if ($md5) { $md5.Dispose() } }" ^
+  "};" ^
+  "$expected=[IO.File]::ReadAllText($env:BSR_HASH_FILE) -replace '\s','';" ^
+  "if ($expected -notmatch '^[0-9a-f]{32}$') { throw 'Invalid driver hash file' };" ^
+  "$target=$env:BSR_DRIVER_FILE; $source=$target;" ^
+  "if ([IO.Path]::GetDirectoryName($target) -eq [IO.Path]::Combine([Environment]::SystemDirectory,'drivers')) {" ^
+  "  $key='HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager';" ^
+  "  $ops=[Microsoft.Win32.Registry]::GetValue($key,'PendingFileRenameOperations',$null);" ^
+  "  for ($i=0; $i+1 -lt $ops.Length; $i+=2) {" ^
+  "    $dest=$ops[$i+1].TrimStart('!') -replace '^\\\?\?\\','';" ^
+  "    if ($dest -eq $target) { $source=$ops[$i] -replace '^\\\?\?\\','' }" ^
+  "  }" ^
+  "};" ^
+  "if ((Read-Md5 $source) -ne $expected) { throw 'Driver hash mismatch' };" ^
+  "Write-Output ('Driver hash verified for '+$target)" >hash.log 2>&1
+exit /b %errorlevel%

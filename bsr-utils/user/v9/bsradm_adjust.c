@@ -25,7 +25,6 @@
 #define _FILE_OFFSET_BITS 64
 
 #ifdef _WIN
-// BSR-1018
 #include <iphlpapi.h>
 #include <netioapi.h>
 #endif
@@ -64,7 +63,6 @@ static FILE *m_popen(int *pid, char * const* argv)
 
 	dev_null = open("/dev/null", O_WRONLY);
 	if (dev_null == -1) {
-		// DW-1777 revert source and change error message
 		err("Opening null service failed: %m\n");
 		exit(E_EXEC_ERROR);
 	}
@@ -196,7 +194,7 @@ opt_equal(struct context_def *ctx, const char *opt_name, struct options *conf, s
 	return 1; /* Both not set */
 }
 
-// BSR-1018 convert scopeid interface index to alias
+// convert scopeid interface index to alias
 static char *convert_scopeid(char *scopeId)
 {
 #ifdef _WIN
@@ -261,7 +259,6 @@ static char *convert_scopeid(char *scopeId)
 	return if_name;
 }
 
-// BSR-1018
 static int compare_scopeid(char *old_scopeid, char *new_scopeid) 
 {
 	int ret = 0;
@@ -296,11 +293,10 @@ out:
 	return ret;
 }
 
-// BSR-1018
 static int addrs_compare(struct d_address *old_addr, struct d_address *new_addr, bool is_peer)
 {
 	int ret;
-	// BSR-1018 compare when both addresses are ipv6
+	// compare when both addresses are ipv6
 	if (!strcmp(old_addr->af, "ipv6") && !strcmp(new_addr->af, "ipv6")) {
 		char *o_addr = strdup(old_addr->addr);
 		char *n_addr = strdup(new_addr->addr);
@@ -313,7 +309,7 @@ static int addrs_compare(struct d_address *old_addr, struct d_address *new_addr,
 		if ((ret = strcmp(split_addr1, split_addr2))) 
 			goto out;
 
-		// BSR-1026 don't compare scope_id if peer address
+		// don't compare scope_id if peer address
 		if (!is_peer) {
 			// compare scopeid
 			if ((ret = compare_scopeid(path_scopeid, pattern_scopeid)))
@@ -337,7 +333,6 @@ out:
 	return strcmp(old_addr->af, new_addr->af);
 }
 
-// BSR-1018
 static bool find_addrs(struct d_address *path_addr, struct d_address *pattern_addr, bool is_peer)
 {
 	return !addrs_compare(path_addr, pattern_addr, is_peer);
@@ -348,7 +343,6 @@ static struct path *find_path_by_addrs(struct connection *conn, struct path *pat
 	struct path *path;
 
 	for_each_path(path, &conn->paths) {
-		// BSR-1018
 		if (find_addrs(path->my_address, pattern->my_address, false) &&
 			find_addrs(path->connect_to, pattern->connect_to, true))
 			return path;
@@ -785,7 +779,7 @@ int compare_volumes(struct volumes *conf_head, struct volumes *kern_head, const 
 			ASSERT(kern);
 			ASSERT(conf->vnr == kern->vnr);
 
-			// BSR-1576 fix adjust to prevent volume changes when the resource disk is configured
+			// fix adjust to prevent volume changes when the resource disk is configured
 			// compare disk
 			if (conf->disk != NULL && kern->disk != NULL && strcmp(conf->disk, kern->disk)) {
 				err("Resource '%s' disk (%s) is configured, cannot change disk config (%s)\n", res_name, kern->disk, conf->disk);
@@ -865,7 +859,7 @@ void schedule_peer_device_options(const struct cfg_ctx *ctx)
 			peer_device = find_peer_device(conn, tmp_ctx.vol->vnr);
 			if (!peer_device || STAILQ_EMPTY(&peer_device->pd_options))
 				continue;
-			// DW-629 avoid exception when running adjust
+			// avoid exception when running adjust
             if (peer_device->connection->peer == NULL)
                 continue;
 
@@ -923,7 +917,6 @@ adjust_net(const struct cfg_ctx *ctx, struct d_resource* running, int can_do_pro
 			schedule_peer_device_options(&tmp_ctx);
 		}
 		else {
-			// BSR-859
 			struct context_def *oc = &adjust_net_options_ctx;
 			struct options *conf_o = &conn->net_options;
 			struct options *runn_o = &running_conn->net_options;
@@ -957,7 +950,7 @@ adjust_net(const struct cfg_ctx *ctx, struct d_resource* running, int can_do_pro
 				adjust_peer_devices(&tmp_ctx, running_conn);
 		}
 #if 0
-		// DW-1424 the proxy Mantech uses is non compatible with Linbit's, let it adjust configuration itself.
+		// the proxy Mantech uses is non compatible with Linbit's, let it adjust configuration itself.
 		path = STAILQ_FIRST(&conn->paths); /* multiple paths via proxy, later! */
 		if (path->my_proxy && can_do_proxy)
 			proxy_reconf(&tmp_ctx, running_conn);
@@ -1054,12 +1047,10 @@ struct d_resource *parse_bsrsetup_show(const char *name)
 	return res;
 }
 
-// DW-889
 struct d_resource *running_res_by_name(const char *name, bool parse)
 {
 	static bool bsrsetup_show_parsed = false;
 	struct d_resource *res;
-	// DW-889
 	if (parse && adjust_more_than_one_resource && !bsrsetup_show_parsed) {
 		parse_bsrsetup_show(NULL); /* all in one go */
 		bsrsetup_show_parsed = true;
@@ -1070,7 +1061,6 @@ struct d_resource *running_res_by_name(const char *name, bool parse)
 			return res;
 	}
 
-	// DW-889
 	if (parse && !adjust_more_than_one_resource) {
 		return parse_bsrsetup_show(name);
 	}
@@ -1078,6 +1068,26 @@ struct d_resource *running_res_by_name(const char *name, bool parse)
 	return NULL;
 }
 
+
+static bool userdata_equal(struct options *a, struct options *b)
+{
+	struct d_option *left = STAILQ_FIRST(a);
+	struct d_option *right = STAILQ_FIRST(b);
+
+	while (left && right) {
+		if (strcmp(left->name, right->name) ||
+		    !!left->value != !!right->value ||
+		    !!left->children != !!right->children)
+			return false;
+		if (left->value && strcmp(left->value, right->value))
+			return false;
+		if (left->children && !userdata_equal(left->children, right->children))
+			return false;
+		left = STAILQ_NEXT(left, link);
+		right = STAILQ_NEXT(right, link);
+	}
+	return !left && !right;
+}
 
 /*
  * CAUTION this modifies global static char * config_file!
@@ -1103,7 +1113,6 @@ int _adm_adjust(const struct cfg_ctx *ctx, int adjust_flags)
 	set_me_in_resource(ctx->res, true);
 	set_peer_in_resource(ctx->res, true);
 
-	// DW-889
 	running = running_res_by_name(ctx->res->name, true);
 	
 	if (running) {
@@ -1164,13 +1173,14 @@ int _adm_adjust(const struct cfg_ctx *ctx, int adjust_flags)
 	
 	do_adjust = compare_volumes(&ctx->res->me->volumes, running ? &running->me->volumes : &empty, ctx->res->name);
 
-	// BSR-1576 fix adjust to prevent volume changes when the resource disk is configured
+	// fix adjust to prevent volume changes when the resource disk is configured
 	if (!do_adjust) {
 		return 10; // E_CONFIG_INVALID
 	}
 
 	if (running) {
-		do_res_options = !opts_equal(&resource_options_ctx, &ctx->res->res_options, &running->res_options);
+		do_res_options = !opts_equal(&resource_options_ctx, &ctx->res->res_options, &running->res_options) ||
+			!userdata_equal(&ctx->res->userdata, &running->userdata);
 		do_node_options = !opts_equal(&node_options_cmd_ctx, &ctx->res->me->node_options, &running->me->node_options);
 	} else {
 		schedule_deferred_cmd(&new_resource_cmd, ctx, CFG_PREREQ);
@@ -1200,7 +1210,6 @@ int _adm_adjust(const struct cfg_ctx *ctx, int adjust_flags)
 		}
 	}
 
-	// BSR-1392
 	persist_role_ctx.no_handler = find_backend_option("--no-handler") != NULL;
 	schedule_deferred_cmd(&apply_persist_role_cmd, &persist_role_ctx, CFG_DISK);
 	if (!running)

@@ -48,7 +48,6 @@
 # endif
 #endif
 
-// DW-917
 #define BYTES_PER_BM_WORD	(sizeof(u32))
 #define BITS_PER_BM_WORD	(BYTES_PER_BM_WORD << 3)
 
@@ -122,7 +121,7 @@ static void __bm_print_lock_info(struct bsr_device *device, const char *func)
 	if (!bsr_ratelimit())
 		return;
 	
-	// DW-898 at this point bm_task can be NULL.
+	// at this point bm_task can be NULL.
 	bsr_err(8, BSR_LC_BITMAP, device, "FIXME, %s[%d] in %s, bitmap locked for '%s' by %s[%d]",
 		current->comm,
 		task_pid_nr(current),
@@ -165,7 +164,7 @@ _bsr_bm_lock(struct bsr_device *device, struct bsr_peer_device *peer_device,
 	}
 
 	if (trylock_failed) {		
-		// DW-962 DW-1778 fix. bm_task can be NULL
+		// bm_task can be NULL.
 		struct task_struct *bm_task = b->bm_task;
 		bsr_warn(58, BSR_LC_BITMAP, device, "%s[%d] going to '%s' but bitmap already locked for '%s' by %s[%d]",
 			current->comm, 
@@ -178,7 +177,6 @@ _bsr_bm_lock(struct bsr_device *device, struct bsr_peer_device *peer_device,
 	}
 	if (b->bm_flags & BM_LOCK_ALL)
 		bsr_err(10, BSR_LC_BITMAP, device, "FIXME, Failed to lock bitmap due to already locked in bm_lock");
-	// DW-1979
 	b->bm_flags |= ((flags & BM_LOCK_ALL) | (flags & BM_LOCK_POINTLESS));
 
 	b->bm_why  = why;
@@ -207,7 +205,6 @@ void bsr_bm_unlock(struct bsr_device *device)
 	if (!(device->bitmap->bm_flags & BM_LOCK_ALL))
 		bsr_err(12, BSR_LC_BITMAP, device, "FIXME, Failed to lock bitmap due to no lock is set on bitmap flags.");
 
-	// DW-1979
 	b->bm_flags &= ~(BM_LOCK_ALL | BM_LOCK_POINTLESS);
 	b->bm_why  = NULL;
 	b->bm_task = NULL;
@@ -451,9 +448,9 @@ enum bitmap_operations {
 	BM_OP_EXTRACT,
 	BM_OP_FIND_BIT,
 	BM_OP_FIND_ZERO_BIT,
-	// DW-1978 used to find bit the range.
+	// used to find bit the range.
 	BM_OP_RANGE_FIND_BIT,
-	// DW-1979 used to find zero bit the range.
+	// used to find zero bit the range.
 	BM_OP_RANGE_FIND_ZERO_BIT,
 };
 
@@ -719,7 +716,7 @@ ____bm_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PTR start,
 	switch(op) {
 	case BM_OP_CLEAR:
 		if (total) {
-			// BSR-1679 Set the bm_set to 0 to avoid underflow
+			// Set the bm_set to 0 to avoid underflow
 			if (bitmap->bm_set[bitmap_index] < total) {
 				bsr_warn(153, BSR_LC_BITMAP, device,
 					"out-of-sync block counter underflow detected: bm_set(%llu) < cleared_blocks(%llu). bitmap_index(%u), pos(%lu ~ %lu)",
@@ -733,7 +730,7 @@ ____bm_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PTR start,
 				bitmap->bm_set[bitmap_index] -= total;
 			}
 #ifdef _DEBUG_OOS
-			// DW-1153 Write log when clear bit.
+			// Write log when clear bit.
 			WriteOOSTraceLog(bitmap_index, init_start, end, total, SET_IN_SYNC);
 #endif
 		}
@@ -744,7 +741,7 @@ ____bm_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PTR start,
 #ifdef _DEBUG_OOS
 		{
 			bitmap->bm_set[bitmap_index] += total;
-			// DW-1153 Write log when set bit.
+			// Write log when set bit.
 			WriteOOSTraceLog(bitmap_index, init_start, end, total, SET_OUT_OF_SYNC);
 		}
 #else
@@ -773,7 +770,7 @@ __bm_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PTR start, U
 	struct bsr_bitmap *bitmap = device->bitmap;
 
 	if (!expect(device, bitmap))
-		// DW-1153 add error log
+		// add error log
 	{
 #ifdef _DEBUG_OOS
 		bsr_err(14, BSR_LC_BITMAP, device, "Failed to bitmap operation due to no bitmap is assigned, start(%llu)", (unsigned long long)start);
@@ -783,7 +780,7 @@ __bm_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PTR start, U
 	if (!expect(device, bitmap->bm_pages))
 	{
 #ifdef _DEBUG_OOS
-		// DW-1153 add error log
+		// add error log
 		bsr_err(15, BSR_LC_BITMAP, device, "Failed to bitmap operation due to no bitmap pages is assigned, start(%llu)", (unsigned long long)start);
 #endif
 		return 0;
@@ -792,7 +789,7 @@ __bm_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PTR start, U
 	if (!bitmap->bm_bits)
 	{
 #ifdef _DEBUG_OOS
-		// DW-1153 add error log
+		// add error log
 		bsr_err(16, BSR_LC_BITMAP, device, "Failed to bitmap operation due to bitmap bits is 0, start(%llu)", (unsigned long long)start);
 #endif
 		return 0;
@@ -921,7 +918,6 @@ int bsr_bm_resize(struct bsr_device *device, sector_t capacity, int flags)
 	struct page **npages, **opages = NULL;
 	int err = 0;
 	int set_new_bits = !(flags & DDSF_NO_RESYNC);
-	// BSR-1327
 	bool attaching = flags & DDSF_ATTACHING;
 	ULONG_PTR start_obits = 0, end_obits = 0;
 
@@ -961,7 +957,7 @@ int bsr_bm_resize(struct bsr_device *device, sector_t capacity, int flags)
 	}
 	bits  = BM_SECT_TO_BIT(ALIGN(capacity, BM_SECT_PER_BIT));
 
-	// DW-917 The calculation of counting words should be divided by the bit count of 'int' since the accessing unit of data word for bitmap is 'int'.
+	// The calculation of counting words should be divided by the bit count of 'int' since the accessing unit of data word for bitmap is 'int'.
 	words = (ALIGN(bits, 64) * b->bm_max_peers) / BITS_PER_BM_WORD;
 
 	if (get_ldev(device)) {
@@ -975,7 +971,7 @@ int bsr_bm_resize(struct bsr_device *device, sector_t capacity, int flags)
 		}
 	}
 
-	// DW-917 Need to multiply the bytes of each word.
+	// Need to multiply the bytes of each word.
     want = ALIGN(words*BYTES_PER_BM_WORD, PAGE_SIZE) >> PAGE_SHIFT;
 
 	have = b->bm_number_of_pages;
@@ -1012,16 +1008,14 @@ int bsr_bm_resize(struct bsr_device *device, sector_t capacity, int flags)
 		for (bitmap_index = 0; bitmap_index < b->bm_max_peers; bitmap_index++) {
 			ULONG_PTR bm_set = b->bm_set[bitmap_index];
 
-			// BSR-1327 
-			// BSR-1485
 			start_obits = end_obits = obits;
 			do {
-				// BSR-1327 set the bitmap to a size of up to 1TB.
+				// set the bitmap to a size of up to 1TB.
 				end_obits += RANGE_NEXT_BIT;
 				if (bits <= end_obits) 
 					end_obits = BSR_END_OF_BITMAP;
 
-				// BSR-1327 if the bitmap size you set is greater than 10TB, turn the lock on/off in units of 1TB bitmap settings.
+				// if the bitmap size you set is greater than 10TB, turn the lock on/off in units of 1TB bitmap settings.
 				if (attaching && (start_obits != obits)) 
 					spin_lock_irq(&b->bm_lock);
 
@@ -1038,7 +1032,6 @@ int bsr_bm_resize(struct bsr_device *device, sector_t capacity, int flags)
 				start_obits = end_obits;
 			} while (end_obits != BSR_END_OF_BITMAP);
 
-			// BSR-1327
 			end_obits = 0;
 			if (set_new_bits)
 				bm_set += bits - obits;
@@ -1115,7 +1108,6 @@ ULONG_PTR bsr_bm_total_weight(struct bsr_peer_device *peer_device)
 	return s;
 }
 
-// DW-1859
 void check_and_clear_io_error_in_primary(struct bsr_device *device)
 {
 	struct bsr_peer_device *peer_device;
@@ -1129,13 +1121,13 @@ void check_and_clear_io_error_in_primary(struct bsr_device *device)
 	if (!get_ldev_if_state(device, D_NEGOTIATING))
 		return;
 
-	// DW-1859 BSR-744 make sure the io-error is cleared only when MDF_IO_ERROR is set.
+	// make sure the io-error is cleared only when MDF_IO_ERROR is set.
 	if (!bsr_md_test_flag(device, MDF_IO_ERROR)) {
 		put_ldev(__FUNCTION__, device);
 		return;
 	}
 
-	// DW-1859 MDF_PRIMARY_IO_ERROR is the value required to check if io-error is cleared.
+	// MDF_PRIMARY_IO_ERROR is the value required to check if io-error is cleared.
 	 /* If all peer's OOS are removed, the io-error is considered to be resolved
 	 * and the number of io-errors is initialized to zero. 
 	 */
@@ -1155,8 +1147,8 @@ void check_and_clear_io_error_in_primary(struct bsr_device *device)
 		}
 	}
 
-	// DW-1859 At primary, all OOS with all peers must be removed before the io - error count can be initialized.
-	// DW-1870 If all nodes are not connected, it is not resolved.
+	// At primary, all OOS with all peers must be removed before the io - error count can be initialized.
+	// If all nodes are not connected, it is not resolved.
 	if (total_count == 0 && !all_disconnected) {
 		bsr_md_clear_flag(device, MDF_IO_ERROR);
 		bsr_info(1, BSR_LC_IO_ERROR, device, "Primary I/O errors have been resolved.");
@@ -1183,13 +1175,13 @@ void check_and_clear_io_error_in_secondary(struct bsr_peer_device *peer_device)
 	if (!get_ldev_if_state(device, D_NEGOTIATING))
 		return;
 
-	// DW-1859 If MDF_IO_ERROR is not set, and if io_error_count is also 0, there is certainly no error.
+	// If MDF_IO_ERROR is not set, and if io_error_count is also 0, there is certainly no error.
 	if (!bsr_md_test_flag(device, MDF_IO_ERROR) && (atomic_read(&device->io_error_count) == 0)) {
 		put_ldev(__FUNCTION__, device);
 		return;
 	}
 
-	// DW-1859 In secondary, initialize io - error count when OOS with one peer is removed.
+	// In secondary, initialize io - error count when OOS with one peer is removed.
 	spin_lock_irqsave(&b->bm_lock, flags);
 	count = b->bm_set[peer_device->bitmap_index];
 	spin_unlock_irqrestore(&b->bm_lock, flags);
@@ -1295,7 +1287,6 @@ static BIO_ENDIO_TYPE bsr_bm_endio BIO_ENDIO_ARGS(struct bio *bio)
 	if (!bio)
 		BIO_ENDIO_FN_RETURN;
 
-	// DW-1822
 	/*
 	 * The generic_make_request calls IoAcquireRemoveLock before the IRP is created
 	 * and is freed from the completion routine functions.
@@ -1304,7 +1295,7 @@ static BIO_ENDIO_TYPE bsr_bm_endio BIO_ENDIO_ARGS(struct bio *bio)
 	 * IoReleaseRemoveLock must be moved so that it is released after the retry.
 	 */
 
-	// DW-1831 check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
+	// check whether bio->bi_bdev and bio->bi_bdev->bd_disk are null.
 	if (bio && bio->bi_bdev && bio->bi_bdev->bd_disk) {
 		if (bio->bi_bdev->bd_disk->pDeviceExtension != NULL) {
 			IoReleaseRemoveLock(&bio->bi_bdev->bd_disk->pDeviceExtension->RemoveLock, NULL);
@@ -1343,7 +1334,6 @@ static BIO_ENDIO_TYPE bsr_bm_endio BIO_ENDIO_ARGS(struct bio *bio)
 	bm_page_unlock_io(device, (int)idx);
 
 #ifdef _WIN
-	// DW-1838 
 	//If IoAcquireRemoveLock fails, 
 	//DeviceObjects points to FAULT_TEST_FLAG, and IRP variable points to bio instead of IRP.
 	if ((ULONG_PTR)DeviceObject != FAULT_TEST_FLAG) {
@@ -1392,7 +1382,6 @@ static BIO_ENDIO_TYPE bsr_bm_endio BIO_ENDIO_ARGS(struct bio *bio)
 		kref_put(&ctx->kref, &bsr_bm_aio_ctx_destroy);
 	} else if (in_flight == 1) {
 		/*
-		 * BSR-1721
 		 * This is a throttling wait, not the final completion wait. ctx->in_flight
 		 * includes the initial reference while bitmap pages are being scanned, so
 		 * <= 1 means previously submitted bitmap I/O is drained.
@@ -1437,7 +1426,7 @@ static int bm_page_io_async(struct bsr_bm_aio_ctx *ctx, int page_nr) __must_hold
 	len = min_t(unsigned int, PAGE_SIZE,
 		(bsr_md_last_sector(device->ldev) - on_disk_sector + 1)<<9);
 
-	// DW-1617 bsr_bm_endio is not called if len is 0. If len is 0, change it to PAGE_SIZE.
+	// bsr_bm_endio is not called if len is 0. If len is 0, change it to PAGE_SIZE.
 	if (len == 0){
 		bsr_warn(60, BSR_LC_BITMAP, device, "Last sector of metadata is less than on disk sector");
 		len = PAGE_SIZE; 
@@ -1495,7 +1484,6 @@ static int bm_page_io_async(struct bsr_bm_aio_ctx *ctx, int page_nr) __must_hold
 		atomic_add(len >> 9, &device->rs_sect_ev);
 #endif
 	}
-	// DW-938 
 	return 0;
 
 no_memory :
@@ -1517,7 +1505,7 @@ static void wait_pre_async_io_done_or_force_detached(struct bsr_device *device, 
 	if (dt == 0)
 		dt = MAX_SCHEDULE_TIMEOUT;
 	
-	// BSR-1721 fix bsr_worker hang caused by bitmap async I/O throttle wait condition
+	// fix bsr_worker hang caused by bitmap async I/O throttle wait condition
 	wait_event_timeout_ex(device->misc_wait, 
 		atomic_read(&ctx->in_flight) <= 1 || test_bit(FORCE_DETACH, &device->flags), dt, dt);
 
@@ -1613,13 +1601,12 @@ static int bm_rw_range(struct bsr_device *device,
 	if (flags & BM_AIO_READ) {
 		for (i = start_page; i <= end_page; i++) {
 			atomic_inc(&ctx->in_flight);
-			// DW-938 
 			if(-ENOMEM == bm_page_io_async(ctx, (int)i)) {
 				ctx->error = -ENOMEM;
 				break;
 			}
 			++count;
-			// BSR-1494 prevent excessive asynchronous I/O requests
+			// prevent excessive asynchronous I/O requests
 			if(i && (i % 10000 == 0)) 
 				wait_pre_async_io_done_or_force_detached(device, device->ldev, ctx);
 			else
@@ -1640,13 +1627,11 @@ static int bm_rw_range(struct bsr_device *device,
 			if (bm_test_page_unchanged(b->bm_pages[i]))
 				continue;
 			atomic_inc(&ctx->in_flight);
-			// DW-938 
 			if(-ENOMEM == bm_page_io_async(ctx, (int)i)) {
 				ctx->error = -ENOMEM;
 				break;
 			}
 			++count;
-			// BSR-1494
 			if(hint && (hint % 10000 == 0)) 
 				wait_pre_async_io_done_or_force_detached(device, device->ldev, ctx);
 			else
@@ -1669,13 +1654,11 @@ static int bm_rw_range(struct bsr_device *device,
 				continue;
 			}
 			atomic_inc(&ctx->in_flight);
-			// DW-938
 			if(-ENOMEM == bm_page_io_async(ctx, (int)i)) {
 				ctx->error = -ENOMEM;
 				break;
 			}
 			++count;
-			// BSR-1494
 			if(i && (i % 10000 == 0)) 
 				wait_pre_async_io_done_or_force_detached(device, device->ldev, ctx);		
 			else
@@ -1850,7 +1833,6 @@ ULONG_PTR bsr_bm_find_next(struct bsr_peer_device *peer_device, ULONG_PTR start)
 		     BM_OP_FIND_BIT, NULL);
 }
 
-// BSR-835
 extern void bsr_free_ov_bm(struct kref *kref)
 {
 	struct bsr_peer_device *peer_device = container_of(kref, struct bsr_peer_device, ov_bm_ref);
@@ -1864,19 +1846,22 @@ extern void bsr_free_ov_bm(struct kref *kref)
 	}
 }
 
-// BSR-1121
 extern ULONG_PTR bsr_ov_bm_bits(struct bsr_peer_device *peer_device)
 {
+	ULONG_PTR device_bits = bsr_bm_bits(peer_device->device);
+	ULONG_PTR bitmap_bits;
+
 	if (peer_device->fast_ov_bitmap == NULL)
-		return bsr_bm_bits(peer_device->device);
+		return device_bits;
 #ifdef _WIN
-	return (ULONG_PTR)peer_device->fast_ov_bitmap->BitmapSize.QuadPart * BITS_PER_BYTE;
+	bitmap_bits = (ULONG_PTR)peer_device->fast_ov_bitmap->BitmapSize.QuadPart * BITS_PER_BYTE;
 #else // _LIN
-	return peer_device->fast_ov_bitmap->BitmapSize * BITS_PER_BYTE;
+	bitmap_bits = peer_device->fast_ov_bitmap->BitmapSize * BITS_PER_BYTE;
 #endif
+	// exclude filesystem bitmap padding beyond the device from OV requests and progress.
+	return bitmap_bits < device_bits ? bitmap_bits : device_bits;
 }
 
-// BSR-118
 extern ULONG_PTR bsr_ov_bm_test_bit(struct bsr_peer_device *peer_device, const ULONG_PTR bitnr)
 {
 	PCHAR pByte;
@@ -1886,7 +1871,6 @@ extern ULONG_PTR bsr_ov_bm_test_bit(struct bsr_peer_device *peer_device, const U
 	if(peer_device->fast_ov_bitmap == NULL)
 		return 1;
 
-	// BSR-835
 	if (!kref_get_unless_zero(&peer_device->ov_bm_ref))
 		return 0;
 
@@ -1897,7 +1881,6 @@ extern ULONG_PTR bsr_ov_bm_test_bit(struct bsr_peer_device *peer_device, const U
 	else
 		ret = (pByte[BM_SECT_TO_BIT(bitnr)] >> (bitnr % BITS_PER_BYTE)) & 0x01;
 
-	// BSR-835
 	kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 
 	return ret;
@@ -1913,14 +1896,14 @@ extern ULONG_PTR bsr_ov_bm_total_weight(struct bsr_peer_device *peer_device)
 	if (peer_device->fast_ov_bitmap == NULL)
 		return bsr_bm_bits(peer_device->device);
 	
-	// BSR-835 if kref is 0, it has been freed by another thread
+	// if kref is 0, it has been freed by another thread
 	if (!kref_get_unless_zero(&peer_device->ov_bm_ref))
 		return 0;
 
 	pByte = (PCHAR)peer_device->fast_ov_bitmap->Buffer;
 
 	for (bit = peer_device->ov_bm_position; bit < bsr_ov_bm_bits(peer_device); bit++) {
-		// BSR-835 if not Connected or VerifyS, stop checking the bit
+		// if not Connected or VerifyS, stop checking the bit
 		if (peer_device->connection->cstate[NOW] < C_CONNECTED || peer_device->repl_state[NOW] != L_VERIFY_S) {
 			s = 0;
 			break;
@@ -1928,11 +1911,11 @@ extern ULONG_PTR bsr_ov_bm_total_weight(struct bsr_peer_device *peer_device)
 
 		if (((pByte[BM_SECT_TO_BIT(bit)] >> (bit % BITS_PER_BYTE)) & 0x01) == 1)
 			s++;
-		// BSR-1134 fix prevent disconnection due to CPU occupation
+		// fix prevent disconnection due to CPU occupation
 		cond_resched();
 	}
 
-	// BSR-835 if kref is 0, the bitmap buffer needs to be freed
+	// if kref is 0, the bitmap buffer needs to be freed
 	kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 
 	return s;
@@ -1947,14 +1930,12 @@ extern ULONG_PTR bsr_ov_bm_range_find_next(struct bsr_peer_device *peer_device, 
 	if(peer_device->fast_ov_bitmap == NULL)
 		return start;
 
-	// BSR-835
 	if (!kref_get_unless_zero(&peer_device->ov_bm_ref))
 		return start;
 
 	pByte = (PCHAR)peer_device->fast_ov_bitmap->Buffer;
 	
 	for(bit = start; bit < end; bit++) {
-		// BSR-835
 		if (peer_device->connection->cstate[NOW] < C_CONNECTED || peer_device->repl_state[NOW] != L_VERIFY_S) {
 			bit = start; 
 			break;
@@ -1968,7 +1949,6 @@ extern ULONG_PTR bsr_ov_bm_range_find_next(struct bsr_peer_device *peer_device, 
 	}
 	
 
-	// BSR-835
 	kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 	
 	return bit;
@@ -1987,7 +1967,6 @@ extern ULONG_PTR bsr_ov_bm_find_abort_bit(struct bsr_peer_device *peer_device)
 	if(peer_device->fast_ov_bitmap == NULL)
 		return bsr_bm_bits(peer_device->device) - peer_device->ov_left;
 
-	// BSR-835
 	if (!kref_get_unless_zero(&peer_device->ov_bm_ref))
 		return 0;
 
@@ -2000,7 +1979,6 @@ extern ULONG_PTR bsr_ov_bm_find_abort_bit(struct bsr_peer_device *peer_device)
 				break;
 		}
 	}
-	// BSR-835
 	kref_put(&peer_device->ov_bm_ref, bsr_free_ov_bm);
 
 	return bit;
@@ -2012,7 +1990,6 @@ extern ULONG_PTR bsr_bm_range_find_next(struct bsr_peer_device *peer_device, ULO
 		BM_OP_RANGE_FIND_BIT, NULL);
 }
 
-// DW-1979
 extern ULONG_PTR bsr_bm_range_find_next_zero(struct bsr_peer_device *peer_device, ULONG_PTR start, ULONG_PTR end)
 {
 	return bm_op(peer_device->device, peer_device->bitmap_index, start, end,
@@ -2073,7 +2050,7 @@ __bm_many_bits_op(struct bsr_device *device, unsigned int bitmap_index, ULONG_PT
 		__bm_op(device, bitmap_index, bit, last_bit, op, NULL);
 		bit = last_bit + 1;
 
-		// DW-1996 use windows instead of need_resched()
+		// use windows instead of need_resched()
 #ifdef _WIN
 		if (1 <= ((bit - offset) / RANGE_NEXT_BIT)) {
 			spin_unlock_irq(&bitmap->bm_lock);

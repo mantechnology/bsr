@@ -13,7 +13,6 @@ struct bsr_device_state_change {
 	enum bsr_disk_state disk_state[2];
 	bool susp_quorum[2];
 	bool have_ldev;
-	// BSR-676
 	int notify_flags;
 };
 
@@ -32,7 +31,6 @@ struct bsr_peer_device_state_change {
 	bool resync_susp_peer[2];
 	bool resync_susp_dependency[2];
 	bool resync_susp_other_c[2];
-	// BSR-676
 	int notify_flags;
 };
 

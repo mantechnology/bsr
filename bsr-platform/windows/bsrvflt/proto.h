@@ -96,39 +96,29 @@ NTSTATUS
 IOCTL_GetCountInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength );
 NTSTATUS
 IOCTL_MountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG ReturnLength, int temp_mount);
-// BSR-1066
-// BSR-1267
 NTSTATUS
 IOCTL_DismountVolume(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS
 IOCTL_SetSimulDiskIoError( PDEVICE_OBJECT DeviceObject, PIRP Irp);
-// BSR-764
 NTSTATUS
 IOCTL_SetSimulPerfDegr(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS
 IOCTL_SetMinimumLogLevel(PDEVICE_OBJECT DeviceObject, PIRP Irp);
-// BSR-579
 NTSTATUS
 IOCTL_SetLogFileMaxCount(PDEVICE_OBJECT DeviceObject, PIRP Irp);
-// BSR-649
 NTSTATUS
 IOCTL_SetDebugLogCategory(PDEVICE_OBJECT DeviceObject, PIRP Irp);
-// BSR-1048
 NTSTATUS
 IOCTL_WriteLog(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-1072
 NTSTATUS
 IOCTL_Panic(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-1039
 NTSTATUS
 IOCTL_HoldState(PDEVICE_OBJECT DeviceObject, PIRP Irp);
-// BSR-1039
 NTSTATUS
 IOCTL_FakeALUsed(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-1444
 NTSTATUS 
 IOCTL_ReleaseReadonly(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
@@ -138,23 +128,18 @@ IOCTL_GetBsrLog(PDEVICE_OBJECT DeviceObject, PIRP Irp, ULONG* size);
 NTSTATUS
 IOCTL_SetHandlerUse(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-1060
 NTSTATUS
 IOCTL_SetHandleTimeout(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-37
 NTSTATUS
 IOCTL_GetDebugInfo(PIRP Irp, ULONG * size);
 
-// BSR-740
 NTSTATUS
-IOCTL_SetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+IOCTL_SetStatsMask(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-741
 NTSTATUS
-IOCTL_GetBsrmonRun(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+IOCTL_GetStatsMask(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
-// BSR-874
 NTSTATUS
 IOCTL_GetUntagMemoryUsage(PDEVICE_OBJECT DeviceObject, PIRP Irp, ULONG *size);
 

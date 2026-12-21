@@ -21,7 +21,7 @@
 #define CREATE_VHD_SCRIPT	"__creation__vhd"
 #define ATTACH_VHD_SCRIPT	"__attach__vhd"
 #else // _LIN
-// BSR-5 Implement loop meta device
+// Implement loop meta device
 #define _LIN_LOOP_META_SUPPORT
 #endif
 
@@ -72,7 +72,6 @@ extern int fget_token(char *s, int size, FILE* stream);
 extern uint64_t bdev_size(int fd);
 #endif
 
-// BSR-1055
 extern int skip_unescape;
 /* In-place unescape double quotes and backslash escape sequences from a
  * double quoted string. Note: backslash is only useful to quote itself, or

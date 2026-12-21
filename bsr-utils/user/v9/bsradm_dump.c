@@ -25,6 +25,8 @@
 #include <stdlib.h>
 
 #include "bsradm.h"
+#include "bsr.h"
+#include "config_flags.h"
 #include "bsrtool_common.h"
 
 static int indent = 0;
@@ -93,6 +95,87 @@ static void dump_node_options(struct options *options)
 static void dump_options(char *name, struct options *options)
 {
 	dump_options2(name, options, NULL, NULL);
+}
+
+/* Serialize the effective userdata tree for the runtime resource options.
+ * All tokens are quoted, so reserved words and duplicate keys keep their meaning.
+ */
+static int userdata_append(char **cursor, size_t *left, const char *text)
+{
+	size_t len = strlen(text);
+
+	if (len >= *left)
+		return -1;
+	memcpy(*cursor, text, len + 1);
+	*cursor += len;
+	*left -= len;
+	return 0;
+}
+
+static int userdata_quote(char **cursor, size_t *left, const char *text)
+{
+	if (userdata_append(cursor, left, "\""))
+		return -1;
+	for (; *text; text++) {
+		char ch[2] = { *text, 0 };
+
+		if ((*text == '\\' || *text == '"') &&
+		    userdata_append(cursor, left, "\\"))
+			return -1;
+		if (userdata_append(cursor, left, ch))
+			return -1;
+	}
+	return userdata_append(cursor, left, "\"");
+}
+
+static int serialize_userdata_entries(struct options *options,
+				      char **cursor, size_t *left)
+{
+	struct d_option *option;
+
+	STAILQ_FOREACH(option, options, link) {
+		if (userdata_quote(cursor, left, option->name))
+			return -1;
+		if (option->children) {
+			if (userdata_append(cursor, left, " {") ||
+			    serialize_userdata_entries(option->children, cursor, left) ||
+			    userdata_append(cursor, left, "} "))
+				return -1;
+		} else {
+			if (option->value &&
+			    (userdata_append(cursor, left, " ") ||
+			     userdata_quote(cursor, left, option->value)))
+				return -1;
+			if (userdata_append(cursor, left, "; "))
+				return -1;
+		}
+	}
+	return 0;
+}
+
+char *serialize_userdata(struct options *options)
+{
+	char *buffer = malloc(BSR_USERDATA_SIZE);
+	char *cursor = buffer;
+	size_t left = BSR_USERDATA_SIZE;
+
+	if (!buffer) {
+		err("malloc: %m\n");
+		exit(E_EXEC_ERROR);
+	}
+	buffer[0] = 0;
+	if (serialize_userdata_entries(options, &cursor, &left)) {
+		err("userdata exceeds the runtime limit of %u bytes\n",
+		    (unsigned int)BSR_USERDATA_SIZE - 1);
+		free(buffer);
+		exit(E_CONFIG_INVALID);
+	}
+	if (!userdata_is_valid(buffer)) {
+		err("userdata cannot be represented in runtime configuration\n");
+		free(buffer);
+		exit(E_CONFIG_INVALID);
+	}
+	return buffer;
 }
 
 static void dump_userdata_entries(struct options *options)
@@ -172,7 +255,6 @@ static void dump_common_info()
 	++indent;
 
 	fake_startup_options(common);
-	// BSR-718
 	dump_options2("options", &common->res_options,
 			dump_node_options, &common->node_options);
 	dump_options("net", &common->net_options);
@@ -182,7 +264,6 @@ static void dump_common_info()
 	dump_options2("proxy", &common->proxy_options,
 			dump_proxy_plugins, &common->proxy_plugins);
 	dump_options("handlers", &common->handlers);
-	// BSR-1635
 	dump_userdata("userdata", &common->userdata);
 	--indent;
 	printf("}\n\n");
@@ -236,7 +317,6 @@ static void dump_volume(int has_lower, struct d_volume *vol)
 		printA("disk", esc(vol->disk ? vol->disk : "none"));
 
 	if (!has_lower && (vol->parsed_meta_disk || verbose) && vol->disk) {
-		// BSR-1055
 		if (!strcmp(vol->meta_index, "flexible")) {
 			if (strcmp(vol->platform, "windows") == 0)
 				printI(MDISK, "meta-disk", vol->meta_disk);
@@ -246,7 +326,6 @@ static void dump_volume(int has_lower, struct d_volume *vol)
 		else if (!strcmp(vol->meta_index, "internal"))
 			printA("meta-disk", "internal");
 		else {
-			// BSR-1055
 			if (strcmp(vol->platform, "windows") == 0)
 				printI(MDISKI, "meta-disk", vol->meta_disk, vol->meta_index);
 			else
@@ -309,10 +388,8 @@ static void dump_host_info(struct d_host_info *hi)
 		++indent;
 	}
 	printI("node-id %s;\n", hi->node_id);
-	// BSR-1409
 	if(hi->group)
 		printI("group %s;\n", hi->group);
-	// BSR-718
 	dump_options("options", &hi->node_options);
 
 	for_each_volume(vol, &hi->volumes) {
@@ -322,7 +399,6 @@ static void dump_host_info(struct d_host_info *hi)
 
 	if (!hi->by_address && hi->address.addr)
 		dump_address("address", &hi->address, ";\n");
-	// BSR-1433
 	if(hi->public_address.addr)
 		dump_address("public-address", &hi->public_address, ";\n");
 	if (hi->proxy_compat_only && !verbose)
@@ -340,20 +416,19 @@ static void dump_hname_address_pairs(struct hname_address_pairs *hname_address_p
 			dump_address("address", &ha->address,
 				ssprintf("%s# on %s\n", ha->proxy ? " " : "; ", ha->name));
 		} else {
-			// BSR-1673 output group if the hname_address is from a group, otherwise output host name.
+			// output group if the hname_address is from a group, otherwise output host name.
 			if (ha->group) {
 				printI("group %s", ha->group);
 			} else {
 				printI("host %s", ha->name);
 			}
-			if (ha->parsed_address || (verbose && ha->address.addr))
+			if (ha->parsed_address || (verbose && ha->address.addr && !ha->group))
 				dump_address(" address", &ha->address, "");
 			else if (ha->parsed_port)
 				printf(" port %s", ha->address.port);
 		}
 		
-		// BSR-1433
-		if(ha->public_address.addr)
+		if (ha->public_address.addr && (!ha->group || ha->parsed_address || ha->parsed_port))
 			dump_address(" public-address", &ha->public_address, "");
 			
 		if (ha->proxy)
@@ -382,6 +457,8 @@ static void dump_connection(struct connection *conn)
 		dump_hname_address_pairs(&path->hname_address_pairs);
 	} else {
 		for_each_path(path, &conn->paths) {
+			if (path->group_generated)
+				continue;
 			printI("path {\n");
 			++indent;
 			dump_hname_address_pairs(&path->hname_address_pairs);
@@ -523,7 +600,6 @@ static void dump_common_info_xml()
 	++indent;
 	fake_startup_options(common);
 	dump_options_xml("options", &common->res_options);
-	// BSR-718
 	dump_options_xml2("options", &common->res_options,
 			  dump_node_options_xml, &common->node_options);
 	dump_options_xml("net", &common->net_options);
@@ -533,7 +609,6 @@ static void dump_common_info_xml()
 	dump_options_xml2("proxy", &common->proxy_options,
 			  dump_proxy_plugins, &common->proxy_plugins);
 	dump_options_xml("handlers", &common->handlers);
-	// BSR-1635
 	dump_userdata_xml("userdata", &common->userdata);
 	--indent;
 	printI("</common>\n");
@@ -571,7 +646,6 @@ static void dump_volume_xml(struct d_volume *vol)
 
 	if (vol->meta_index) {
 		/* Stacked do not have this... */
-		// BSR-1055
 		if (!strcmp(vol->meta_index, "flexible")) {
 			if (strcmp(vol->platform, "windows") == 0)
 				printI("<meta-disk>%s</meta-disk>\n", vol->meta_disk);
@@ -580,7 +654,6 @@ static void dump_volume_xml(struct d_volume *vol)
 		} else if (!strcmp(vol->meta_index, "internal"))
 			printI("<meta-disk>internal</meta-disk>\n");
 		else {
-			// BSR-1055
 			if (strcmp(vol->platform, "windows") == 0)
 				printI("<meta-disk index=\"%s\">%s</meta-disk>\n", vol->meta_index, vol->meta_disk);
 			else
@@ -622,17 +695,14 @@ static void dump_host_info_xml(struct d_host_info *hi)
 	}
 
 	++indent;
-	// BSR-1409
 	if(hi->group)
 		printI("<group>%s</group>\n", hi->group);
-	// BSR-718
 	dump_options_xml("options", &hi->node_options);
 	for_each_volume(vol, &hi->volumes)
 		dump_volume_xml(vol);
 
 	printI("<address family=\"%s\" port=\"%s\">%s</address>\n",
 	       hi->address.af, hi->address.port, hi->address.addr);
-	// BSR-1433
 	if(hi->public_address.addr)
 		printI("<public-address family=\"%s\" port=\"%s\">%s</public-address>\n",
 			hi->public_address.af, hi->public_address.port, hi->public_address.addr);
@@ -645,7 +715,7 @@ static void dump_hname_address_pairs_xml(struct hname_address_pairs *hname_addre
 	struct hname_address *ha;
 
 	STAILQ_FOREACH(ha, hname_address_pairs, link) {
-		// BSR-1673 output group if the hname_address is from a group, otherwise output host name.
+		// output group if the hname_address is from a group, otherwise output host name.
 		if (ha->group) {
 			printI("<group name=\"%s\">", ha->group);
 		} else {
@@ -664,7 +734,6 @@ static void dump_hname_address_pairs_xml(struct hname_address_pairs *hname_addre
 			       ha->host_info->address.af, ha->host_info->address.port,
 			       ha->host_info->address.addr);
 
-		// BSR-1433
 		if(ha->public_address.addr)
 			printf("<public-address family=\"%s\" port=\"%s\">%s</public-address>",
 			       ha->public_address.af, ha->public_address.port,
@@ -674,7 +743,6 @@ static void dump_hname_address_pairs_xml(struct hname_address_pairs *hname_addre
 			printf("\n");
 			dump_proxy_info_xml(ha->proxy);
 			--indent;
-			// BSR-1673
 			if (ha->group) {
 				printI("</group>\n");
 			} else {
@@ -707,6 +775,8 @@ static void dump_connection_xml(struct connection *conn)
 		dump_hname_address_pairs_xml(&path->hname_address_pairs);
 	} else {
 		for_each_path(path, &conn->paths) {
+			if (path->group_generated)
+				continue;
 			printI("<path>\n");
 			++indent;
 			dump_hname_address_pairs_xml(&path->hname_address_pairs);
@@ -752,7 +822,6 @@ static void dump_mesh(struct d_resource *res)
 
 		printI("connection-mesh {\n");
 		++indent;
-		// BSR-1409
 		if(!STAILQ_EMPTY(&mesh->groups)) {
 			printI("groups");
 			STAILQ_FOREACH(g, &mesh->groups, link)
@@ -761,7 +830,6 @@ static void dump_mesh(struct d_resource *res)
 		}
 		if(!STAILQ_EMPTY(&mesh->hosts)) {
 			STAILQ_FOREACH(h, &mesh->hosts, link) {
-				// BSR-1409
 				found_group = false;
 				host = find_host_info_by_name(res, h->name);
 				if(host && host->group) {
@@ -780,7 +848,7 @@ static void dump_mesh(struct d_resource *res)
 					printf(" %s", h->name);
 				}
 			}
-			// BSR-1673 fix wrong semicolon output
+			// fix wrong semicolon output
 			if(first_host)
 				printf(";\n");
 		}
@@ -828,7 +896,6 @@ int adm_dump(const struct cfg_ctx *ctx)
 		dump_mesh(res);
 
 	fake_startup_options(res);
-	// BSR-718
 	dump_options2("options", &res->res_options,
 			dump_node_options, &res->node_options);
 	dump_options("net", &res->net_options);
@@ -838,7 +905,6 @@ int adm_dump(const struct cfg_ctx *ctx)
 	dump_options2("proxy", &res->proxy_options,
 			dump_proxy_plugins, &res->proxy_plugins);
 	dump_options("handlers", &res->handlers);
-	// BSR-1635
 	dump_userdata("userdata", &res->userdata);
 	--indent;
 	printf("}\n\n");
@@ -871,7 +937,6 @@ int adm_dump_xml(const struct cfg_ctx *ctx)
 	for_each_connection(conn, &res->connections)
 		dump_connection_xml(conn);
 	fake_startup_options(res);
-	// BSR-718
 	dump_options_xml2("options", &res->res_options,
 			dump_node_options_xml, &res->node_options);
 	dump_options_xml("net", &res->net_options);
@@ -881,7 +946,6 @@ int adm_dump_xml(const struct cfg_ctx *ctx)
 	dump_options_xml2("proxy", &res->proxy_options,
 			dump_proxy_plugins_xml, &res->proxy_plugins);
 	dump_options_xml("handlers", &res->handlers);
-	// BSR-1635
 	dump_userdata_xml("userdata", &res->userdata);
 	--indent;
 	printI("</resource>\n");

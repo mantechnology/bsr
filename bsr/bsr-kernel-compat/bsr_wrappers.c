@@ -15,6 +15,54 @@ void bio_set_op_attrs(struct bio *bio, const int op, const long flags)
 #endif
 
 #ifdef _LIN
+#include <net/net_namespace.h>
+#include <net/sock.h>
+
+/* Call before publishing a newly created kernel TCP socket.  The TCP sock,
+ * including its close timers, must own the netns reference until destruction.
+ */
+void bsr_sk_net_refcnt_upgrade(struct sock *sk)
+{
+#ifdef COMPAT_HAVE_SK_NET_REFCNT
+#if !defined(COMPAT_HAVE_SK_NET_REFCNT_UPGRADE) || !defined(SK_NET_REFCNT_UPGRADE_EXPORTED)
+	struct net *net = sock_net(sk);
+#endif
+
+	if (sk->sk_net_refcnt)
+		return;
+
+#if defined(COMPAT_HAVE_SK_NET_REFCNT_UPGRADE) && defined(SK_NET_REFCNT_UPGRADE_EXPORTED)
+	sk_net_refcnt_upgrade(sk);
+#else
+#if defined(COMPAT_HAVE_NETNS_TRACKER_FREE) && !defined(COMPAT_HAVE_SK_NETNS_TRACKER)
+#error "socket netns tracker conversion requires get_net_track"
+#endif
+#ifdef COMPAT_HAVE_NETNS_TRACKER_FREE
+	__netns_tracker_free(net, &sk->ns_tracker, false);
+#endif
+/* EL 10.3 declares net_passive_dec() for in-kernel users only. */
+#if defined(COMPAT_HAVE_NET_PASSIVE_DEC) && defined(NET_PASSIVE_DEC_EXPORTED)
+	net_passive_dec(net);
+#endif
+	sk->sk_net_refcnt = 1;
+#ifdef COMPAT_HAVE_SK_NETNS_TRACKER
+	get_net_track(net, &sk->ns_tracker, GFP_KERNEL);
+#else
+	get_net(net);
+#endif
+#ifdef COMPAT_HAVE_SOCK_INUSE_ADD
+	sock_inuse_add(net, 1);
+#elif defined(CONFIG_PROC_FS) && defined(COMPAT_HAVE_NET_CORE_SOCK_INUSE)
+	/* Older kernels keep sock_inuse_add() private to net/core/sock.c. */
+	this_cpu_add(*net->core.sock_inuse, 1);
+#endif
+#endif
+#else
+	/* Older kernels already give every socket a netns reference. */
+	(void)sk;
+#endif
+}
+
 #ifndef COMPAT_HAVE_PROC_CREATE_SINGLE
 #include <linux/proc_fs.h>
 /* This compat wrapper is not generic, only good enough for bsr */

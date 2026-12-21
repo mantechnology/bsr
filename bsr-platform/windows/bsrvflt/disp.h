@@ -53,7 +53,6 @@ typedef struct _MVOL_THREAD
 } MVOL_THREAD, *PMVOL_THREAD;
 
 
-// BSR-682
 #ifdef _WIN
 typedef s64	ktime_t;
 #endif
@@ -64,7 +63,7 @@ typedef struct _MVOL_WORK_WRAPPER
     PDEVICE_OBJECT                DeviceObject;
     PIRP                        Irp;
     LIST_ENTRY                    ListEntry;
-	ktime_t						IoStart; // BSR-687
+	ktime_t						IoStart;
 } MVOL_WORK_WRAPPER, *PMVOL_WORK_WRAPPER;
 #endif
 
@@ -96,7 +95,7 @@ typedef struct _VOLUME_EXTENSION
 	USHORT				PhysicalDeviceNameLength;
 	WCHAR				PhysicalDeviceName[MAXDEVICENAME];
 	UCHAR				Minor;
-	// BSR-109 used as array of MountPoint and VolumeGuid WCHAR
+	// used as array of MountPoint and VolumeGuid WCHAR
 	WCHAR MountPoint[32];
 	WCHAR VolumeGuid[128];
 #ifdef _WIN_MULTIVOL_THREAD
@@ -106,7 +105,6 @@ typedef struct _VOLUME_EXTENSION
 #endif
 	struct block_device	*dev;
 
-	// BSR-958 
 	bool bPreviouslyResynced;
 } VOLUME_EXTENSION, *PVOLUME_EXTENSION;
 

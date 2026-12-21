@@ -1,6 +1,11 @@
 #!/bin/bash
 
-# BSR-1112
-BSR_LOG_PATH=`bsrcon /get_log_path`
+BSR_LOG_PATH=/var/log/bsr
+if [ -r /etc/bsr.d/.log_path ]; then
+    IFS= read -r configured_path < /etc/bsr.d/.log_path || :
+    case "$configured_path" in
+        /*) BSR_LOG_PATH=$configured_path ;;
+    esac
+fi
 
-tail --follow=name ${BSR_LOG_PATH}/bsr.log
+tail --follow=name "$BSR_LOG_PATH/bsr.log"

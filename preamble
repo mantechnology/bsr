@@ -1,20 +1,15 @@
-# BSR-962
 # ex) kernel_version 3.10.0-1160.66.1.el7.x86_64
 # 3.10.0
 %define _rel_version %(echo %kernel_version | awk -F- '{print $1}')
 # 1160.66.1
-# BSR-1077
-# BSR-1316
 %define _minor_fix %(echo %kernel_version | awk -F- '{print $2}' | awk -F.x86_64 '{print $1}')
-# BSR-971 kmod-bsr depends on bsr-utils
-# BSR-1077 kmod-bsr depends on the same kernel version
-# BSR-1316
+# kmod-bsr depends on bsr-utils
+# kmod-bsr depends on the same kernel version
 %define _minor_fix_num %(echo %{_minor_fix} | sed -E 's/\.el[0-9_]+$//')
 %define _minor_fix_el %(echo %{_minor_fix} | grep -oE '\.el[0-9_]+$')
 %define _minor_series %(echo %{_minor_fix_num} | cut -d. -f1)
 %define _next_minor_series %(echo $((%{_minor_series} + 1)))
-# BSR-1563 kmod-bsr allow install on OEL-RHCK kernel with .0.1 suffix.
-# BSR-1603 
+# kmod-bsr allow install on OEL-RHCK kernel with .0.1 suffix.
 %define _rpm_has_rich_deps %( \
   rpm_ver=$(rpm --version | sed -n 's/.*\\([0-9]\\+\\.[0-9]\\+\\.[0-9]\\+\\).*/\\1/p'); \
   maj=$(/bin/echo $rpm_ver | cut -d. -f1); \
